@@ -167,9 +167,9 @@ jobs:
     env:
       # The two plugins the run opens, each at a commit of its own repository.
       WORKSPACE_REPO: https://github.com/open-meridian/finos-workspace.git
-      WORKSPACE_REV: 54ea878e40ad9dbbd3164bfc11379421c96d7bc9
+      WORKSPACE_REV: edec752bce7acd529f01fcb86c04c47456951937
       DESK_REPO: https://github.com/open-meridian/dockview.git
-      DESK_REV: d0f3d890686f35ebf7ce040d905c2fa916a03383
+      DESK_REV: 20e633880b93cf3484f14ddf9b1781f3f9643f18
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
