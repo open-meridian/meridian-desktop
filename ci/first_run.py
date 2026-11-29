@@ -13,6 +13,10 @@ Secret keys -- and restarts what reads them:
 The password is drawn here, written to a file only its owner reads, and never
 printed. That account is the one person the run signs in as.
 
+With --another, a second account the deployment holds, `sam`, made once the
+dashboard has made its tables, their password kept in RUN_DIR/person2.json: the
+person the Workspace and desk run grants other accounts than pat's.
+
 With --provider, the branch where people sign in through the firm's own
 OpenID Connect provider (ci/provider.sh) instead: the addresses Secret names
 the dashboard's address, the provider's issuer and the directory group whose
@@ -20,7 +24,7 @@ members administer the deployment, and the dashboard's OIDC Secret its client,
 the client's secret (read from RUN_DIR/client-secret, never printed) and the
 claim that carries groups. No account is held by the deployment.
 
-Usage: python3 first_run.py RUN_DIR [--provider]
+Usage: python3 first_run.py RUN_DIR [--provider | --another]
 Reads KUBECONFIG. Standard library, plus argon2-cffi for the hash.
 """
 
@@ -42,6 +46,8 @@ PERSON = "pat"
 # The firm's provider, as ci/provider.sh sets it up.
 CLIENT_ID = "meridian-dashboard"
 ADMIN_GROUP = "meridian-admins"
+# The second person, with --another (as open-meridian/dockview's ci/first_run.py makes him).
+ANOTHER = ("sam", "Sam Example", "person2.json")
 
 
 def kubectl(*args, stdin=None, check=True, quiet=False):
@@ -89,8 +95,9 @@ def replace_secret(name, data):
 def main():
     run_dir = sys.argv[1]
     provider = sys.argv[2:] == ["--provider"]
-    if sys.argv[2:] and not provider:
-        sys.exit("usage: first_run.py RUN_DIR [--provider]")
+    another = sys.argv[2:] == ["--another"]
+    if sys.argv[2:] and not (provider or another):
+        sys.exit("usage: first_run.py RUN_DIR [--provider | --another]")
 
     # The database the chart brings starts with no member until first run.
     wait("the database StatefulSet", lambda: kubectl(
@@ -173,7 +180,21 @@ def main():
         return names and kubectl("wait", "--for=condition=Available", "--timeout=5s", *names,
                                  check=False).returncode == 0
     wait("every component", every_deployment_available, seconds=900)
-    if provider:
+    if another:
+        # An account row as the harness's `people` service writes one, into the dashboard's own table.
+        name, display, kept_as = ANOTHER
+        other = secrets.token_urlsafe(24)
+        hashed = PasswordHasher(time_cost=2, memory_cost=19456, parallelism=1).hash(other)
+        psql(
+            "insert into dashboard_local_account (name, display_name, password_hash, created_at_ns) "
+            f"values ('{name}', '{display}', '{hashed}', 0) on conflict (name) do nothing;\n"
+        )
+        path = os.path.join(run_dir, kept_as)
+        with open(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as kept:
+            json.dump({"name": name, "password": other}, kept)
+        del other
+        print("first run: done; two people,", PERSON, "and", name, flush=True)
+    elif provider:
         print("first run: done; people sign in through", issuer, "and", ADMIN_GROUP, "administers", flush=True)
     else:
         print("first run: done; one person, signed in as", PERSON, flush=True)
