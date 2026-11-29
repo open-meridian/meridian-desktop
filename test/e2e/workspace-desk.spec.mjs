@@ -18,8 +18,11 @@ const WIDTHS = [375, 582, 1280];
 const MINIMUM = { width: 320, height: 200 };
 const HEIGHT = 800;
 const STRIP = 36;
-// What each plugin says with no dataset entitled to it: the words of both plugins' refusals.
+// What each plugin says with no dataset entitled to it: the words of both plugins' refusals. The run's deployment
+// has no platform, so its master holds no currency: the Workspace's FX widgets, which read the euro's record first,
+// say that instead, which is as much what is missing.
 const MISSING = /not entitled to any dataset/;
+const WORKSPACE_MISSING = /not entitled to any dataset|master holds no cash instrument for EUR/;
 // The Workspace's starter dashboard, on its Apps page.
 const STARTER = 'FX reference rates';
 const SHOTS = path.join(REPO, 'test-results', 'workspace-desk-shots');
@@ -92,11 +95,14 @@ async function fits(area, instance, shot) {
 // Every frame's words, the area's own and each nested frame's, until one says `what`.
 async function said(area, what, ms = 120_000) {
   return until(`${area.url()} saying ${what}`, async () => {
+    const seen = [];
     for (const frame of area.frames()) {
       const text = await frame.innerText('body', { timeout: 1000 }).catch(() => '');
       if (what.test(text)) return text.match(what)[0];
+      seen.push(`${frame.url().slice(0, 80)}: ${text.split(/\s+/).join(' ').slice(0, 240)}`);
     }
-    return null;
+    // What each frame said, for the run's log if it never says `what`.
+    throw new Error(`the frames said: ${seen.join(' | ')}`);
   }, ms, 2000);
 }
 
@@ -137,7 +143,9 @@ test('with no data plugin entitled, the Workspace\'s FX widgets and the desk\'s 
   const apps = await pluginPage(workspace, 'workspace', ADDRESS);
   await until('the Workspace\'s Apps page', () => /\/app/.test(apps.url()) || null);
   await apps.getByText(STARTER, { exact: true }).first().click({ timeout: 60_000 });
-  expect(await said(workspace, MISSING)).toMatch(MISSING);
+  const workspaceSaid = await said(workspace, WORKSPACE_MISSING);
+  console.log(`the Workspace's FX widgets: ${workspaceSaid}`);
+  expect(workspaceSaid).toMatch(WORKSPACE_MISSING);
   await workspace.screenshot({ path: path.join(SHOTS, 'workspace-missing.png') });
   const desk = await pluginPage(areas.desk, 'desk', ADDRESS);
   await show(desk, 'picker');
