@@ -20,6 +20,8 @@ const HEIGHT = 800;
 const STRIP = 36;
 // What each plugin says with no dataset entitled to it: the words of both plugins' refusals.
 const MISSING = /not entitled to any dataset/;
+// The Workspace's starter dashboard, on its Apps page.
+const STARTER = 'FX reference rates';
 const SHOTS = path.join(REPO, 'test-results', 'workspace-desk-shots');
 const PANELS = { picker: 'Instrument', watchlist: 'Watchlist', chart: 'Chart', blotter: 'Blotter', positions: 'Positions' };
 
@@ -131,6 +133,10 @@ test('one sign-in holds in both windows, and the desk names pat\'s account alone
 
 test('with no data plugin entitled, the Workspace\'s FX widgets and the desk\'s watchlist and chart say so', async () => {
   const workspace = areas.workspace;
+  // The Workspace opens on its Apps page; the person opens the starter dashboard from it.
+  const apps = await pluginPage(workspace, 'workspace', ADDRESS);
+  await until('the Workspace\'s Apps page', () => /\/app/.test(apps.url()) || null);
+  await apps.getByText(STARTER, { exact: true }).first().click({ timeout: 60_000 });
   expect(await said(workspace, MISSING)).toMatch(MISSING);
   await workspace.screenshot({ path: path.join(SHOTS, 'workspace-missing.png') });
   const desk = await pluginPage(areas.desk, 'desk', ADDRESS);
