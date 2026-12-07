@@ -1,22 +1,23 @@
 'use strict';
 // Updates from the project's GitHub releases (spec requirement 14), checked unasked as a browser does
 // (the-workspace ruling 9). A downloaded update is installed only once its Ed25519 signature checks against the
-// public key this build carries, and only when the person says to restart. A build without the key (any build
-// not made by the release workflow) does not update itself.
+// public key this build carries, and only when the person says to restart. A build without the key (an unsigned
+// preview release, or any build not made by the release workflow) does not update itself.
 const fs = require('node:fs');
 const path = require('node:path');
 const { app, dialog, net } = require('electron');
-const { sha512File, verify } = require('./update-signature');
+const { sha512File, verify, publicKeyFrom } = require('./update-signature');
 
 const RELEASES = 'https://github.com/open-meridian/meridian-desktop/releases/download';
 
 function publicKey() {
-  try { return fs.readFileSync(path.join(process.resourcesPath, 'update-key.pem'), 'utf8'); } catch { return null; }
+  try { return publicKeyFrom(fs.readFileSync(path.join(process.resourcesPath, 'update-key.pem'), 'utf8')); } catch { return null; }
 }
 
 function start(log) {
   const key = publicKey();
   if (!app.isPackaged || !key) { log('updates: off (no release key in this build)'); return; }
+  log('updates: on');
   const { autoUpdater } = require('electron-updater');
   autoUpdater.autoDownload = true;
   autoUpdater.autoInstallOnAppQuit = false;

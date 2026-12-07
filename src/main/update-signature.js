@@ -26,4 +26,12 @@ function verify(name, sha512hex, signatureB64, publicKeyPem) {
   } catch { return false; }
 }
 
-module.exports = { message, sha512File, sign, verify };
+// The release key a build carries, from its key file's text: an Ed25519 public key in PEM, or null. A blank or
+// unparseable file is no key, so the updater stays off.
+function publicKeyFrom(text) {
+  const pem = typeof text === 'string' ? text.trim() : '';
+  if (!pem) return null;
+  try { return crypto.createPublicKey(pem).asymmetricKeyType === 'ed25519' ? pem : null; } catch { return null; }
+}
+
+module.exports = { message, sha512File, sign, verify, publicKeyFrom };

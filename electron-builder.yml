@@ -21,7 +21,10 @@ extraResources:
     to: .
     filter: ["update-key.pem"]
 asar: true
+# Flipping the fuses changes the binary. On macOS arm64, which runs no code whose signature does not check, the
+# unsigned build is given a new ad-hoc signature after the flip; a signed build is signed after it anyway.
 electronFuses:
+  resetAdHocDarwinSignature: true
   runAsNode: false
   enableCookieEncryption: true
   enableNodeOptionsEnvironmentVariable: false
