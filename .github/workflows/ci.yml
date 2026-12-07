@@ -10,8 +10,9 @@
 #   says with no data plugin;
 # - desktop-firm-sign-in: a real deployment whose people sign in through a firm's own OpenID Connect provider, a
 #   throwaway Keycloak: the desktop says to use the browser, and the browser signs in there;
-# - package: unsigned builds for Linux (AppImage), Windows and macOS (both architectures), with the fuses
-#   and the shipped notices checked in what was built.
+# - package: unsigned builds for Linux (AppImage), Windows and macOS (both architectures), as an unsigned preview
+#   release makes them: the fuses, the shipped notices, the file names and no updater key checked in what was
+#   built, and on macOS the arm64 app launched from its .dmg.
 name: ci
 
 on:
@@ -332,6 +333,12 @@ jobs:
       - name: Build, unsigned
         shell: bash
         run: npm run notices && npx electron-builder ${{ matrix.flags }} --publish never
+      - name: The file names, latest*.yml, and no updater key in any packed app
+        shell: bash
+        run: node scripts/check-packed.mjs dist no-key
+      - name: The arm64 app launches from its .dmg, with its updater off
+        if: runner.os == 'macOS'
+        run: scripts/launch-macos.sh dist/meridian-desktop-*-mac-arm64.dmg off
       - name: The fuses are set in what was built
         shell: bash
         run: |

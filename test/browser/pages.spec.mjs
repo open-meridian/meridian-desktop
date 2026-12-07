@@ -29,8 +29,9 @@ const STATES = {
   'frame-first-certificate': { page: 'frame.html', info: { kind: 'plugin', pinned: true, deployment, instance: 'fx', notice: { kind: 'certificate', change: 'first', hostname: 'meridian.example.com', seen: fp } } },
   'frame-changed-certificate': { page: 'frame.html', info: { kind: 'plugin', pinned: false, deployment, instance: 'fx', notice: { kind: 'certificate', change: 'changed', hostname: 'fx.plugins.meridian.example.com', seen: fp, pinned: fp.replace(/AB/g, '12') } } },
   'frame-browser-sign-in': { page: 'frame.html', info: { kind: 'dashboard', pinned: false, deployment, instance: null, notice: { kind: 'browser-sign-in' } } },
-  'bar': { page: 'bar.html', info: { kind: 'bar', pinned: false, deployment, instance: null, notice: null, bar } },
-  'bar-empty': { page: 'bar.html', info: { kind: 'bar', pinned: false, deployment: null, instance: null, notice: null, bar: { deployments: [], active: null, setups: [], defaultSetup: null, launchAtStart: false } } },
+  'bar': { page: 'bar.html', info: { kind: 'bar', pinned: false, deployment, instance: null, notice: null, bar, build: 'Unsigned build' } },
+  'bar-empty': { page: 'bar.html', info: { kind: 'bar', pinned: false, deployment: null, instance: null, notice: null, bar: { deployments: [], active: null, setups: [], defaultSetup: null, launchAtStart: false }, build: 'Unsigned build' } },
+  'bar-signed': { page: 'bar.html', info: { kind: 'bar', pinned: false, deployment, instance: null, notice: null, bar, build: null } },
 };
 
 for (const [name, state] of Object.entries(STATES)) {

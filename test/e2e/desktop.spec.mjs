@@ -36,6 +36,11 @@ test('a deployment is added, and its local account signs in inside the window', 
   await view.waitForSelector('li[data-instance]');
 });
 
+test('a build the release workflow did not mark signed says so on the bar', async () => {
+  const bar = await strip(app);
+  await until('the bar\'s build label', async () => (await bar.textContent('#build')) === 'Unsigned build' && await bar.isVisible('#build'));
+});
+
 test('the bar shows the plugins home, and opens every plugin the person may open, on its area page', async () => {
   const view = await page(app, (u) => new URL(u).origin === A.address && new URL(u).pathname === '/');
   const listed = await view.$$eval('li[data-instance]', (rows) => rows.map((r) => r.dataset.instance));
