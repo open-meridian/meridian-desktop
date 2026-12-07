@@ -323,16 +323,25 @@ jobs:
           - { os: macos-15, flags: --mac, binary: "dist/mac-arm64/Meridian Desktop.app", resources: "dist/mac-arm64/Meridian Desktop.app/Contents/Resources" }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
-    env:
-      CSC_IDENTITY_AUTO_DISCOVERY: "false"
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with: { node-version: "${{ env.NODE_VERSION }}" }
       - run: npm ci
-      - name: Build, unsigned
+      - name: Build, unsigned, as a bridge release builds
         shell: bash
-        run: npm run notices && npx electron-builder ${{ matrix.flags }} --publish never
+        # The release job's build in bridge mode, where every signing variable is defined and empty.
+        env:
+          BRIDGE: "true"
+          CSC_LINK: ""
+          CSC_KEY_PASSWORD: ""
+          WIN_CSC_LINK: ""
+          WIN_CSC_KEY_PASSWORD: ""
+          APPLE_ID: ""
+          APPLE_APP_SPECIFIC_PASSWORD: ""
+          APPLE_TEAM_ID: ""
+          UPDATE_PUBLIC_KEY: ""
+        run: scripts/build-release.sh ${{ matrix.flags }}
       - name: The file names, latest*.yml, and no updater key in any packed app
         shell: bash
         run: node scripts/check-packed.mjs dist no-key
