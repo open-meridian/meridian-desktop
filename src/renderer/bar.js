@@ -20,6 +20,9 @@ async function draw() {
   const info = await window.desk.info();
   if (!info) return;
   state = info.bar;
+  // Unless the release workflow marked this build signed, the bar says it is not.
+  $('build').hidden = !info.build;
+  $('build').textContent = info.build || '';
   const deps = $('deployments');
   deps.replaceChildren(...(state.deployments.length ? state.deployments.map((d) => option(d.id, d.name, d.id === state.active)) : [option('', 'No deployment yet', true)]));
   const active = state.deployments.find((d) => d.id === state.active);

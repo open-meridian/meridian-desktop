@@ -1,7 +1,10 @@
-# Packaging (spec, "Packaging and updates"). Built unsigned unless the release workflow is given the signing
-# secrets the product owner sets: see .github/workflows/release.yml.
+# Packaging (spec, "Packaging and updates"). Built unsigned unless the release workflow is given every signing
+# secret: see .github/workflows/release.yml.
 appId: com.open-meridian.desktop
 productName: Meridian Desktop
+# No spaces, and the operating system and architecture in every name: GitHub renames spaces on upload, and the
+# names in latest*.yml must be the names on the release.
+artifactName: "${name}-${version}-${os}-${arch}.${ext}"
 copyright: Copyright 2026 Societal Lab Inc.
 directories:
   output: dist
@@ -18,7 +21,10 @@ extraResources:
     to: .
     filter: ["update-key.pem"]
 asar: true
+# Flipping the fuses changes the binary. On macOS arm64, which runs no code whose signature does not check, the
+# unsigned build is given a new ad-hoc signature after the flip; a signed build is signed after it anyway.
 electronFuses:
+  resetAdHocDarwinSignature: true
   runAsNode: false
   enableCookieEncryption: true
   enableNodeOptionsEnvironmentVariable: false

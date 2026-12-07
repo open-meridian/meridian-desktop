@@ -1,14 +1,20 @@
 # A release, from a tag vX.Y.Z (spec requirement 14). It builds for macOS (both architectures), Windows and Linux
-# (AppImage), signs each file for the updater, and makes a draft GitHub release, once the `release` environment's
-# approval is given on GitHub.
+# (AppImage) and makes a draft GitHub release, with SHA256SUMS and a build provenance attestation, once the
+# `release` environment's approval is given on GitHub.
 #
-# The signing identities and their secrets are the product owner's. With none set, the builds are unsigned and
-# the release job stops before publishing. What the workflow reads:
+# The mode is decided once, in the gate, from which signing secrets exist:
+# - signed, when every operating system's are set: each build is signed (and notarised on macOS), carries the
+#   updater's public key and says it is signed; publish signs each file for the updater;
+# - bridge (an unsigned preview), when any is missing: no build is signed, none carries the updater's key, so none
+#   updates itself, each says it is an unsigned build, and the draft is a pre-release of the installers only.
+#
+# What the workflow reads:
 #   secrets  CSC_LINK, CSC_KEY_PASSWORD           macOS Developer ID Application certificate (.p12, base64) and its password
 #            APPLE_ID, APPLE_APP_SPECIFIC_PASSWORD, APPLE_TEAM_ID   notarisation
 #            WIN_CSC_LINK, WIN_CSC_KEY_PASSWORD   Windows code-signing certificate (.pfx, base64) and its password
-#            UPDATE_SIGNING_KEY                   Ed25519 private key (PEM) the updater's signatures are made with
-#   variable UPDATE_PUBLIC_KEY                    its public key (PEM), built into the app
+#            UPDATE_SIGNING_KEY                   Ed25519 private key (PEM) the updater's signatures are made with,
+#                                                 a secret of the `release` environment
+#   variable UPDATE_PUBLIC_KEY                    its public key (PEM), built into a signed release's apps
 name: release
 
 on:
@@ -29,7 +35,27 @@ jobs:
   gate:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    outputs:
+      bridge: ${{ steps.mode.outputs.bridge }}
     steps:
+      # The only step that sees the signing secrets: it tests that each exists and does nothing else.
+      - name: The mode, from which signing secrets exist
+        id: mode
+        env:
+          CSC_LINK: ${{ secrets.CSC_LINK }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+        run: |
+          bridge=false
+          for name in CSC_LINK APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID WIN_CSC_LINK; do
+            [ -n "${!name}" ] || { bridge=true; echo "not set: ${name}"; }
+          done
+          echo "bridge=${bridge}" >>"$GITHUB_OUTPUT"
+          if [ "$bridge" = true ]; then mode="bridge: an unsigned preview, a pre-release with no updater"; else mode="signed"; fi
+          echo "release mode: ${mode}"
+          echo "Release mode: **${mode}**" >>"$GITHUB_STEP_SUMMARY"
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with: { node-version: "${{ env.NODE_VERSION }}" }
@@ -39,10 +65,12 @@ jobs:
       - name: Electron is a major Electron still supports
         run: node scripts/check-electron-support.mjs
       - run: node scripts/check-structure.mjs && node scripts/check-licences.mjs && npm test
-      - name: The updater's public key is set
+      - name: The updater's public key is set, for a signed release
+        if: steps.mode.outputs.bridge == 'false'
         env: { UPDATE_PUBLIC_KEY: "${{ vars.UPDATE_PUBLIC_KEY }}" }
         run: |
-          [ -n "$UPDATE_PUBLIC_KEY" ] || { echo "the UPDATE_PUBLIC_KEY variable is not set: a release must carry it" >&2; exit 1; }
+          printf '%s\n' "$UPDATE_PUBLIC_KEY" | node -e 'process.exit(require("./src/main/update-signature.js").publicKeyFrom(require("fs").readFileSync(0, "utf8")) ? 0 : 1)' \
+            || { echo "the UPDATE_PUBLIC_KEY variable is not an Ed25519 public key: a signed release must carry it" >&2; exit 1; }
 
   build:
     needs: gate
@@ -56,26 +84,37 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     env:
-      CSC_LINK: ${{ matrix.os == 'windows-2025' && secrets.WIN_CSC_LINK || secrets.CSC_LINK }}
-      CSC_KEY_PASSWORD: ${{ matrix.os == 'windows-2025' && secrets.WIN_CSC_KEY_PASSWORD || secrets.CSC_KEY_PASSWORD }}
-      APPLE_ID: ${{ secrets.APPLE_ID }}
-      APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
-      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-      UPDATE_PUBLIC_KEY: ${{ vars.UPDATE_PUBLIC_KEY }}
+      BRIDGE: ${{ needs.gate.outputs.bridge }}
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with: { node-version: "${{ env.NODE_VERSION }}" }
       - run: npm ci
-      - name: Build (signed where the secrets are set)
+      - name: Build, signed or not as the gate decided
         shell: bash
+        # The signing secrets reach this step only in a signed release.
+        env:
+          CSC_LINK: ${{ needs.gate.outputs.bridge == 'false' && (matrix.os == 'windows-2025' && secrets.WIN_CSC_LINK || secrets.CSC_LINK) || '' }}
+          CSC_KEY_PASSWORD: ${{ needs.gate.outputs.bridge == 'false' && (matrix.os == 'windows-2025' && secrets.WIN_CSC_KEY_PASSWORD || secrets.CSC_KEY_PASSWORD) || '' }}
+          APPLE_ID: ${{ needs.gate.outputs.bridge == 'false' && secrets.APPLE_ID || '' }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ needs.gate.outputs.bridge == 'false' && secrets.APPLE_APP_SPECIFIC_PASSWORD || '' }}
+          APPLE_TEAM_ID: ${{ needs.gate.outputs.bridge == 'false' && secrets.APPLE_TEAM_ID || '' }}
+          UPDATE_PUBLIC_KEY: ${{ needs.gate.outputs.bridge == 'false' && vars.UPDATE_PUBLIC_KEY || '' }}
         run: |
-          printf '%s\n' "$UPDATE_PUBLIC_KEY" > build/update-key/update-key.pem
-          [ -n "$CSC_LINK" ] || export CSC_IDENTITY_AUTO_DISCOVERY=false
-          notarize=false
-          [ -n "$APPLE_ID" ] && [ -n "$CSC_LINK" ] && notarize=true
           npm run notices
-          npx electron-builder ${{ matrix.flags }} --publish never -c.mac.notarize=$notarize
+          if [ "$BRIDGE" = true ]; then
+            export CSC_IDENTITY_AUTO_DISCOVERY=false
+            npx electron-builder ${{ matrix.flags }} --publish never -c.mac.notarize=false
+          else
+            printf '%s\n' "$UPDATE_PUBLIC_KEY" > build/update-key/update-key.pem
+            npx electron-builder ${{ matrix.flags }} --publish never -c.mac.notarize=true -c.extraMetadata.signedBuild=true
+          fi
+      - name: The file names, latest*.yml, and the updater's key in each packed app or in none
+        shell: bash
+        run: node scripts/check-packed.mjs dist "$([ "$BRIDGE" = true ] && echo no-key || echo key)"
+      - name: The arm64 app launches from its .dmg
+        if: runner.os == 'macOS'
+        run: scripts/launch-macos.sh dist/meridian-desktop-*-mac-arm64.dmg "$([ "$BRIDGE" = true ] && echo off || echo on)"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: release-${{ matrix.os }}
@@ -89,21 +128,45 @@ jobs:
           if-no-files-found: error
 
   publish:
-    needs: build
+    needs: [gate, build]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     environment: release
     permissions:
       contents: write
+      id-token: write
+      attestations: write
+    env:
+      BRIDGE: ${{ needs.gate.outputs.bridge }}
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with: { node-version: "${{ env.NODE_VERSION }}" }
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with: { path: release, merge-multiple: true }
-      - name: Signed for the updater
-        env: { UPDATE_SIGNING_KEY: "${{ secrets.UPDATE_SIGNING_KEY }}" }
+      - name: Signed for the updater, in a signed release
+        if: needs.gate.outputs.bridge == 'false'
+        env: { UPDATE_SIGNING_KEY: "${{ needs.gate.outputs.bridge == 'false' && secrets.UPDATE_SIGNING_KEY || '' }}" }
         run: node scripts/sign-update.mjs release
-      - name: A draft release
+      - name: What is uploaded, and SHA256SUMS over exactly those files
+        run: |
+          mkdir upload
+          if [ "$BRIDGE" = true ]; then
+            # What a person installs, only: the rest exists for the updater, which a preview does not have.
+            cp release/*.dmg release/*.exe release/*.AppImage upload/
+          else
+            cp release/* upload/
+          fi
+          (cd upload && sha256sum -- * >../SHA256SUMS) && mv SHA256SUMS upload/
+          cat upload/SHA256SUMS
+      - name: Build provenance for every uploaded file
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with: { subject-path: "upload/*" }
+      - name: A draft release, a pre-release when unsigned
         env: { GH_TOKEN: "${{ github.token }}" }
-        run: gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "Meridian Desktop $GITHUB_REF_NAME" release/*
+        run: |
+          if [ "$BRIDGE" = true ]; then
+            gh release create "$GITHUB_REF_NAME" --draft --prerelease --verify-tag --title "Meridian Desktop $GITHUB_REF_NAME (unsigned preview)" upload/*
+          else
+            gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "Meridian Desktop $GITHUB_REF_NAME" upload/*
+          fi

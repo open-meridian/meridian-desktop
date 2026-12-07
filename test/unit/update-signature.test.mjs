@@ -26,3 +26,14 @@ test('an update file signed with the release key checks; any change does not', a
   assert.ok(!sig.verify(path.basename(file), sha, 'garbage', pub));
   fs.rmSync(dir, { recursive: true });
 });
+
+test('a blank or unparseable key file is no key, so the updater stays off', () => {
+  assert.equal(sig.publicKeyFrom(''), null);
+  assert.equal(sig.publicKeyFrom('\n'), null, 'the one-byte file an empty variable writes');
+  assert.equal(sig.publicKeyFrom('   \n\t'), null);
+  assert.equal(sig.publicKeyFrom('not a key\n'), null);
+  assert.equal(sig.publicKeyFrom(null), null);
+  const rsa = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 }).publicKey.export({ type: 'spki', format: 'pem' });
+  assert.equal(sig.publicKeyFrom(rsa), null, 'only an Ed25519 key is the release key');
+  assert.equal(sig.publicKeyFrom(`${pub}\n`), pub.trim());
+});

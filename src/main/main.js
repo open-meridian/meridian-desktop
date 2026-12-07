@@ -9,6 +9,8 @@ const { Desk } = require('./windows');
 const { Setups } = require('./setups');
 const partitions = require('./partitions');
 const updates = require('./updates');
+const build = require('./build');
+const pkg = require('../../package.json');
 const { mayOpenOutside, isKeptPath } = require('./origins');
 
 const profile = app.commandLine.getSwitchValue('user-data-dir');
@@ -158,7 +160,7 @@ function wireIpc() {
   ipcMain.handle('desk:info', (event) => {
     const w = stripOf(event);
     if (!w) return null;
-    return { ...w.info(), bar: w.kind === 'bar' ? barState() : null, version: app.getVersion() };
+    return { ...w.info(), bar: w.kind === 'bar' ? barState() : null, version: app.getVersion(), build: build.label(pkg) };
   });
   ipcMain.handle('desk:act', async (event, action, arg) => {
     const w = stripOf(event);
@@ -189,6 +191,7 @@ app.on('web-contents-created', (_event, wc) => {
 });
 
 app.whenReady().then(() => {
+  app.setAboutPanelOptions(build.about(pkg));
   store = new Store(app.getPath('userData'));
   desk = new Desk({ partitionFor, openOutside, openPlugin, openPage, notify: onWindowUpdate, onClosed: (w) => { if (w.kind === 'bar') app.quit(); } });
   setups = new Setups({ store, desk, openWindow, signedIn, openSignIn });
