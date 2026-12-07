@@ -341,7 +341,8 @@ jobs:
           APPLE_APP_SPECIFIC_PASSWORD: ""
           APPLE_TEAM_ID: ""
           UPDATE_PUBLIC_KEY: ""
-        run: scripts/build-release.sh ${{ matrix.flags }}
+        # electron-builder skips code signing on a pull request's build (GITHUB_BASE_REF), which a tag's run is not.
+        run: unset GITHUB_BASE_REF && scripts/build-release.sh ${{ matrix.flags }}
       - name: The file names, latest*.yml, and no updater key in any packed app
         shell: bash
         run: node scripts/check-packed.mjs dist no-key
