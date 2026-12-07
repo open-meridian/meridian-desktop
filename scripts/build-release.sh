@@ -5,6 +5,8 @@
 set -euo pipefail
 npm run notices
 if [ "$BRIDGE" = true ]; then
+  # No signing variable is defined at all: electron-builder takes an empty CSC_LINK as a path.
+  unset CSC_LINK CSC_KEY_PASSWORD WIN_CSC_LINK WIN_CSC_KEY_PASSWORD APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID UPDATE_PUBLIC_KEY
   export CSC_IDENTITY_AUTO_DISCOVERY=false
   npx electron-builder "$@" --publish never -c.mac.notarize=false
 else
