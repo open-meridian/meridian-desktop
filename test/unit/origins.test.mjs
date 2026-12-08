@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import origins from '../../src/main/origins.js';
 
-const { canonicalAddress, onDeployment, plainAllowed, areaInstance, isKeptPath, hostOnDeployment, mayOpenOutside } = origins;
+const { canonicalAddress, onDeployment, plainAllowed, areaInstance, isKeptPath, hostOnDeployment, mayOpenOutside, pluginInstance, openedFromBar, fullPagePath, signInCheckPath } = origins;
 
 test('an address is made canonical, and plain http is only for loopback names', () => {
   assert.equal(canonicalAddress('meridian.example.com'), 'https://meridian.example.com');
@@ -52,4 +52,37 @@ test('a kept path is a path, and only links on the web leave for the browser', (
   assert.ok(mayOpenOutside('https://example.org'));
   assert.ok(!mayOpenOutside('file:///etc/passwd'));
   assert.ok(!mayOpenOutside('javascript:alert(1)'));
+});
+
+test('a plugin\'s own host names its instance; the dashboard host does not', () => {
+  const dep = 'http://meridian.localhost';
+  assert.equal(pluginInstance(dep, 'http://fx-1.plugins.meridian.localhost/blotter?x=1'), 'fx-1');
+  assert.equal(pluginInstance(dep, 'http://meridian.localhost/plugins/fx-1'), null);
+  assert.equal(pluginInstance(dep, 'http://fx-1.plugins.evil.localhost/'), null);
+});
+
+test('from the bar, a plugin opens on its full page; Manage or one of its tabs opens its area page', () => {
+  const dep = 'http://meridian.localhost';
+  assert.equal(openedFromBar(dep, 'http://meridian.localhost/plugins/fx?level=read'), '/plugins/fx/enter?level=read');
+  assert.equal(openedFromBar(dep, 'http://meridian.localhost/plugins/fx?level=write'), '/plugins/fx/enter?level=write');
+  assert.equal(openedFromBar(dep, 'http://meridian.localhost/plugins/fx'), '/plugins/fx/enter');
+  assert.equal(openedFromBar(dep, 'http://meridian.localhost/plugins/fx?level=admin'), '/plugins/fx?level=admin');
+  assert.equal(openedFromBar(dep, 'http://meridian.localhost/plugins/fx?level=read&tab=summary'), '/plugins/fx?level=read&tab=summary');
+  assert.equal(openedFromBar(dep, 'http://meridian.localhost/plugins/fx?level=bogus'), '/plugins/fx/enter');
+  assert.equal(openedFromBar(dep, 'http://meridian.localhost/admin'), null);
+});
+
+test('a full page is kept as its way in, at its path and level; a page still entering is not kept', () => {
+  const dep = 'http://meridian.localhost';
+  assert.equal(fullPagePath(dep, 'http://fx.plugins.meridian.localhost/blotter?a=1', 'read'), '/plugins/fx/enter?path=%2Fblotter%3Fa%3D1&level=read');
+  assert.equal(fullPagePath(dep, 'http://fx.plugins.meridian.localhost/', null), '/plugins/fx/enter?path=%2F');
+  assert.equal(fullPagePath(dep, 'http://fx.plugins.meridian.localhost/.meridian/enter?code=x', 'read'), null);
+  assert.equal(fullPagePath(dep, 'http://meridian.localhost/plugins/fx', 'read'), null);
+  assert.ok(isKeptPath(fullPagePath(dep, 'http://fx.plugins.meridian.localhost/x', 'write')));
+});
+
+test('whether a person is signed in is asked of the area page, never of a way in that redirects', () => {
+  assert.equal(signInCheckPath('/plugins/fx/enter?path=%2Fx&level=read'), '/plugins/fx');
+  assert.equal(signInCheckPath('/plugins/fx?level=admin'), '/plugins/fx?level=admin');
+  assert.equal(signInCheckPath('not a path'), '/');
 });

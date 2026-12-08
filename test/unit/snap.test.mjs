@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import snapping from '../../src/main/snap.js';
 
-const { snap, groups, fit, NEAR } = snapping;
+const { snap, groups, fit, placeOn, NEAR } = snapping;
 const area = { x: 0, y: 25, width: 1920, height: 1055 };
 
 test('an edge within reach meets the edge beside it; size is kept', () => {
@@ -34,4 +34,29 @@ test('touching windows form a snap group; a lone window has none', () => {
 test('bounds from a display that has gone are fitted to another, keeping proportions', () => {
   const r = fit({ x: 960, y: 0, width: 960, height: 1080 }, { x: 0, y: 0, width: 1920, height: 1080 }, { x: 0, y: 0, width: 1280, height: 720 });
   assert.deepEqual(r, { x: 640, y: 0, width: 640, height: 720 });
+});
+
+// Displays as Electron gives them: bounds, and the work area within them.
+const display = (x, width = 1920, height = 1080) => ({ bounds: { x, y: 0, width, height }, workArea: { x, y: 25, width, height: height - 25 } });
+const within = (r, area) => r.x >= area.x && r.y >= area.y && r.x + r.width <= area.x + area.width && r.y + r.height <= area.y + area.height;
+
+test('a desktop layout saved on three displays opens on one with every window on screen, by its proportion', () => {
+  const saved = [0, 1920, 3840].map((x) => ({ bounds: { x: x + 960, y: 540, width: 960, height: 540 }, display: display(x).bounds }));
+  const now = [display(0, 1280, 720)];
+  for (const s of saved) {
+    const r = placeOn(s, now);
+    assert.ok(within(r, now[0].workArea), `${JSON.stringify(s.bounds)} placed at ${JSON.stringify(r)}`);
+  }
+  // Half way across and down the display it was saved on is half way across and down the one it opens on.
+  assert.deepEqual(placeOn(saved[2], now), { x: 640, y: 360, width: 640, height: 360 });
+});
+
+test('a window on a display still there stays as saved; one off every display, or larger, is brought on screen', () => {
+  const now = [display(0), display(1920)];
+  const kept = { bounds: { x: 2000, y: 100, width: 800, height: 600 }, display: display(1920).bounds };
+  assert.deepEqual(placeOn(kept, now), kept.bounds);
+  const lost = { bounds: { x: 9000, y: 4000, width: 800, height: 600 }, display: null };
+  assert.ok(now.some((d) => within(placeOn(lost, now), d.workArea)));
+  const huge = { bounds: { x: 3840, y: 0, width: 5000, height: 3000 }, display: { x: 3840, y: 0, width: 5120, height: 2880 } };
+  assert.ok(now.some((d) => within(placeOn(huge, now), d.workArea)));
 });

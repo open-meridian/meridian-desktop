@@ -114,9 +114,11 @@ test('no page finds require, process or a bridge; the strips are the only views 
       if (frame.url().includes('.plugins.')) pluginHosts++;
     }
   }
-  const plugins = (await windows(app)).filter((w) => w.kind === 'plugin').length;
-  expect(checked).toBeGreaterThanOrEqual(1 + 2 * plugins); // the bar's page, and each window's page and plugin page
-  expect(pluginHosts).toBeGreaterThanOrEqual(plugins);
+  const wins = (await windows(app)).filter((w) => w.kind === 'plugin');
+  // The bar's page; each area window's page and the plugin page it frames; each full page.
+  const full = wins.filter((w) => w.url && w.url.includes('.plugins.')).length;
+  expect(checked).toBeGreaterThanOrEqual(1 + 2 * (wins.length - full) + full);
+  expect(pluginHosts).toBeGreaterThanOrEqual(wins.length);
 });
 
 test('another origin opens in the person\'s browser, never in a window', async () => {
@@ -168,7 +170,28 @@ test('two deployments keep their sessions apart', async () => {
   await page(app, (u) => new URL(u).origin === A.address && new URL(u).pathname === '/');
 });
 
-test('a setup is saved, and relaunching puts back each window: its path, bounds and pin', async () => {
+test('the bar opens a plugin at Open on its full page, top-level on its own host, the frame naming it', async () => {
+  const view = await page(app, (u) => new URL(u).origin === A.address && new URL(u).pathname === '/');
+  const offered = await view.$$eval('li[data-instance] a.plugin-level:not([data-level="admin"])', (as) => as.map((a) => [a.closest('li').dataset.instance, a.dataset.level]));
+  test.skip(!offered.length, 'the deployment offers no plugin at Open or View to this person');
+  const [instance, level] = offered[0];
+  await app.evaluate((_e, [i, l]) => globalThis.desktop.desk.bar().view.webContents.executeJavaScript(
+    `document.querySelector('li[data-instance="${i}"] a.plugin-level[data-level="${l}"]').click()`), [instance, level]);
+  const host = `${instance}.plugins.${new URL(A.address).hostname}`;
+  const full = await page(app, (u) => new URL(u).hostname === host && !new URL(u).pathname.startsWith('/.meridian/'), `${instance}'s full page`);
+  // Top-level: the window's own page is the plugin's, with no dashboard page around it.
+  expect(full.frames().length).toBe(1);
+  const named = await until('the full page\'s frame naming it', () => app.evaluate(async (_e, h) => {
+    const w = [...globalThis.desktop.desk.all].find((x) => x.kind === 'plugin' && x.view.webContents.getURL().includes(h));
+    return w ? w.strip.webContents.executeJavaScript("document.getElementById('what').textContent") : null;
+  }, host));
+  expect(named).toBe(`· ${instance}`);
+  const kept = (await windows(app)).find((w) => w.url?.includes(host));
+  expect(kept.path).toMatch(new RegExp(`^/plugins/${instance}/enter\\?path=`));
+  expect(new URLSearchParams(kept.path.split('?')[1]).get('level')).toBe(level);
+});
+
+test('a desktop layout is saved, and opening it puts back each window: its path, bounds and pin', async () => {
   const saved = await app.evaluate(() => {
     const plugins = [...globalThis.desktop.desk.all].filter((w) => w.kind === 'plugin');
     plugins[0].win.setAlwaysOnTop(true, 'floating');
@@ -178,13 +201,13 @@ test('a setup is saved, and relaunching puts back each window: its path, bounds 
   await bar.click('button[data-open=saveas]');
   await bar.fill('#saveas input[name=name]', 'Morning');
   await bar.click('#saveas button[type=submit]');
-  await until('the setup saved', () => app.evaluate(() => !!globalThis.desktop.store.data.setups.Morning));
+  await until('the desktop layout saved', () => app.evaluate(() => !!globalThis.desktop.store.data.layouts.Morning));
   await app.close();
   app = await launch(dir);
   expect((await windows(app)).filter((w) => w.kind !== 'bar')).toEqual([]);
   const relaunchBar = await strip(app);
-  await relaunchBar.selectOption('#setups', 'Morning');
-  await relaunchBar.click('#launch');
+  await relaunchBar.selectOption('#layouts', 'Morning');
+  await relaunchBar.click('#open');
   const back = await until('every window back', async () => {
     const wins = (await windows(app)).filter((w) => w.kind === 'plugin' && w.path);
     return wins.length === saved.length ? wins : null;
@@ -201,32 +224,32 @@ test('a window whose plugin is gone shows the dashboard\'s refusal in place', as
   await app.evaluate(() => {
     const { store } = globalThis.desktop;
     const id = store.byAddress(store.deployments()[0].address).id;
-    store.data.setups.Gone = { windows: [{ deployment: id, path: '/plugins/gone-plugin?level=admin', bounds: { x: 50, y: 60, width: 700, height: 500 }, display: null, pinned: false, snapGroup: null }], bar: null };
+    store.data.layouts.Gone = { windows: [{ deployment: id, path: '/plugins/gone-plugin?level=admin', bounds: { x: 50, y: 60, width: 700, height: 500 }, display: null, pinned: false, snapGroup: null }], bar: null };
     store.save();
     globalThis.desktop.desk.bar().update();
   });
   const bar = await strip(app);
-  await bar.selectOption('#setups', 'Gone');
-  await bar.click('#launch');
+  await bar.selectOption('#layouts', 'Gone');
+  await bar.click('#open');
   const refused = await page(app, areaOf('gone-plugin'), 'the lost plugin\'s window');
   await expect(refused.locator('body')).toContainText('No plugin gone-plugin runs in this deployment');
 });
 
-test('a setup exported and imported on a fresh profile relaunches the same way, after sign-in', async () => {
+test('a desktop layout exported and imported on a fresh profile opens the same way, after sign-in', async () => {
   const file = path.join(dir, 'morning.json');
-  await app.evaluate((_e, f) => globalThis.desktop.setups.exportTo('Morning', f), file);
+  await app.evaluate((_e, f) => globalThis.desktop.layouts.exportTo('Morning', f), file);
   const exported = fs.readFileSync(file, 'utf8');
   expect(exported).not.toMatch(/meridian_session|password|pins/);
   const expected = JSON.parse(exported).windows;
   await app.close();
   const fresh = profile();
   app = await launch(fresh);
-  await app.evaluate((_e, f) => globalThis.desktop.setups.importFrom(f), file);
+  await app.evaluate((_e, f) => globalThis.desktop.layouts.importFrom(f), file);
   const bar = await strip(app);
-  await app.evaluate(() => globalThis.desktop.setups.launch('Morning'));
+  await app.evaluate(() => globalThis.desktop.layouts.open('Morning'));
   const signInView = await page(app, (u) => new URL(u).origin === A.address && new URL(u).pathname === '/sign-in', 'one sign-in window');
   await signIn(signInView, A.person);
-  const back = await until('the imported setup\'s windows', async () => {
+  const back = await until('the imported desktop layout\'s windows', async () => {
     const wins = (await windows(app)).filter((w) => w.kind === 'plugin' && w.path);
     return wins.length === expected.length ? wins : null;
   });
@@ -287,4 +310,167 @@ test('a self-signed certificate is pinned when accepted, and a changed one is re
   app = null;
   await pinned.close();
   fs.rmSync(fresh, { recursive: true, force: true });
+});
+
+// The bar's own part, on a fresh profile with deployment A signed in.
+async function freshWithA() {
+  const fresh = profile();
+  app = await launch(fresh);
+  const bar = await strip(app);
+  await bar.fill('#add input[name=address]', A.address);
+  await bar.fill('#add input[name=name]', 'Deployment A');
+  await bar.click('#add button[type=submit]');
+  const view = await page(app, (u) => new URL(u).origin === A.address, 'the bar\'s view of A');
+  await view.waitForSelector('a[href="/sign-in"]');
+  await view.click('a[href="/sign-in"]');
+  await signIn(view, A.person);
+  await view.waitForSelector('li[data-instance]');
+  return { fresh, bar, view };
+}
+// A plugin opened from the bar as the person opens it, by its first link; the window it opened.
+async function openFromBar(instance) {
+  const before = (await windows(app)).filter((w) => w.kind === 'plugin').length;
+  await app.evaluate((_e, i) => globalThis.desktop.desk.bar().view.webContents.executeJavaScript(
+    `document.querySelector('li[data-instance="${i}"] a.plugin-level').click()`), instance);
+  return until(`${instance}'s window`, async () => {
+    const wins = (await windows(app)).filter((w) => w.kind === 'plugin' && w.path);
+    return wins.length > before ? wins : null;
+  });
+}
+// The person's answers to the desktop's own questions: each question is kept, and answered with `response`.
+const answering = (response) => app.evaluate(({ dialog }, r) => {
+  globalThis.asked = [];
+  dialog.showMessageBox = async (...args) => { globalThis.asked.push(args.find((a) => a && a.message)); return { response: r, checkboxChecked: false }; };
+}, response);
+const done = async (fresh) => { await app.close(); app = null; fs.rmSync(fresh, { recursive: true, force: true }); };
+
+test('the desktop layouts menu renames and removes a layout, and the one marked opens with the bar at launch', async () => {
+  const { fresh, bar } = await freshWithA();
+  try {
+    await openFromBar(A.instances[0]);
+    await bar.click('button[data-open=saveas]');
+    await bar.fill('#saveas input[name=name]', 'Opening');
+    await bar.click('#saveas button[type=submit]');
+    await until('saved', () => app.evaluate(() => !!globalThis.desktop.store.data.layouts.Opening));
+    const saved = await app.evaluate(() => globalThis.desktop.store.data.layouts.Opening.windows);
+
+    await bar.selectOption('#layouts', 'Opening');
+    await bar.click('button[data-open=rename]');
+    await bar.fill('#rename input[name=name]', 'Start');
+    await bar.click('#rename button[type=submit]');
+    await until('renamed', () => app.evaluate(() => {
+      const { layouts } = globalThis.desktop.store.data;
+      return !!layouts.Start && !layouts.Opening;
+    }));
+    await bar.selectOption('#layouts', 'Start');
+    await bar.click('#atlaunch');
+    await until('marked to open at launch', () => app.evaluate(() => globalThis.desktop.store.data.launchLayout === 'Start'));
+    expect(await bar.getAttribute('#atlaunch', 'aria-pressed')).toBe('true');
+
+    // Relaunched: the bar, and with it the marked layout's windows, already signed in.
+    await app.close();
+    app = await launch(fresh);
+    const back = await until('the marked layout\'s windows', async () => {
+      const wins = (await windows(app)).filter((w) => w.kind === 'plugin' && w.path);
+      return wins.length === saved.length ? wins : null;
+    });
+    expect(back.map((w) => w.path).sort()).toEqual(saved.map((w) => w.path).sort());
+    expect((await windows(app)).filter((w) => w.kind === 'bar').length).toBe(1);
+
+    // Removed, after the person says so: gone, and nothing opens at launch.
+    await answering(0);
+    const again = await strip(app);
+    await again.selectOption('#layouts', 'Start');
+    await again.click('#remove-layout');
+    await until('removed', () => app.evaluate(() => !globalThis.desktop.store.data.layouts.Start));
+    expect(await app.evaluate(() => globalThis.desktop.store.data.launchLayout)).toBeNull();
+    expect((await app.evaluate(() => globalThis.asked)).length).toBe(1);
+  } finally { await done(fresh); }
+});
+
+test('a desktop layout saved on three displays opens on the displays there are, every window on screen', async () => {
+  const { fresh } = await freshWithA();
+  try {
+    const shown = await app.evaluate(({ screen }, i) => {
+      const { store } = globalThis.desktop;
+      const id = store.deployments()[0].id;
+      // Three displays side by side, each window half way across and down its own; this machine has fewer.
+      const right = Math.max(...screen.getAllDisplays().map((d) => d.bounds.x + d.bounds.width));
+      const displays = [right + 100, right + 2020, right + 3940].map((x) => ({ x, y: 0, width: 1920, height: 1080 }));
+      store.data.layouts.Three = {
+        windows: displays.map((d) => ({ deployment: id, path: `/plugins/${i}?level=admin`, bounds: { x: d.x + 960, y: 540, width: 900, height: 500 }, display: d, pinned: false, snapGroup: null })),
+        bar: null,
+      };
+      store.save();
+      return screen.getAllDisplays().map((d) => d.workArea);
+    }, A.instances[0]);
+    await app.evaluate(() => globalThis.desktop.layouts.open('Three'));
+    const placed = await until('three windows', async () => {
+      const wins = (await windows(app)).filter((w) => w.kind === 'plugin');
+      return wins.length === 3 ? wins : null;
+    });
+    for (const w of placed) {
+      const on = shown.some((a) => w.bounds.x >= a.x && w.bounds.y >= a.y && w.bounds.x + w.bounds.width <= a.x + a.width && w.bounds.y + w.bounds.height <= a.y + a.height);
+      expect(on, `${JSON.stringify(w.bounds)} on ${JSON.stringify(shown)}`).toBe(true);
+    }
+  } finally { await done(fresh); }
+});
+
+test('Quit is the desktop\'s own, labelled as the operating system labels it, and a page cannot quit', async () => {
+  const { fresh, bar, view } = await freshWithA();
+  try {
+    await openFromBar(A.instances[0]);
+    const label = process.platform === 'win32' ? 'Exit' : 'Quit';
+    expect((await bar.textContent('#quit')).trim()).toBe(label);
+    const before = (await windows(app)).length;
+    // Every deployment view tries to close its window: none closes, and the desktop stays.
+    await app.evaluate(() => { for (const w of globalThis.desktop.desk.all) w.view?.webContents.executeJavaScript('window.close()').catch(() => {}); });
+    await new Promise((r) => setTimeout(r, 1500));
+    expect((await windows(app)).length).toBe(before);
+    expect(await view.evaluate(() => document.title)).toBeTruthy();
+    expect(await app.evaluate(() => [...globalThis.desktop.desk.all].every((w) => w.view && !w.view.webContents.isDestroyed()))).toBe(true);
+  } finally { await done(fresh); }
+});
+
+test('signing out closes that deployment\'s windows, offers to save the desktop layout, and shows the sign-in window', async () => {
+  const { fresh, view } = await freshWithA();
+  try {
+    await openFromBar(A.instances[0]);
+    await openFromBar(A.instances[A.instances.length > 1 ? 1 : 0]);
+    const open = (await windows(app)).filter((w) => w.kind === 'plugin').map((w) => w.path);
+    await answering(0);
+    await view.click('#sign-out, form[action="/sign-out"] button');
+    await until('the windows closed', async () => (await windows(app)).every((w) => w.kind === 'bar'));
+    const asked = await app.evaluate(() => globalThis.asked);
+    expect(asked.length).toBe(1);
+    // Saved, as the person chose: every window that was open.
+    const saved = await app.evaluate(() => Object.values(globalThis.desktop.store.data.layouts));
+    expect(saved.length).toBe(1);
+    expect(saved[0].windows.map((w) => w.path).sort()).toEqual(open.sort());
+    // The sign-in window is the bar's, and no second one is raised.
+    await until('the bar at sign-in', async () => (await windows(app)).find((w) => w.kind === 'bar')?.path === '/sign-in');
+    await new Promise((r) => setTimeout(r, 1000));
+    expect((await windows(app)).length).toBe(1);
+  } finally { await done(fresh); }
+});
+
+test('the global shortcut brings the bar forward; one the operating system refuses is reported, never fatal', async () => {
+  const fresh = profile();
+  app = await launch(fresh);
+  try {
+    const bar = await strip(app);
+    const state = await app.evaluate(() => globalThis.desktop.shortcut.state);
+    expect(state.accelerator).toBeTruthy();
+    await app.evaluate(() => { globalThis.desktop.desk.bar().win.minimize(); globalThis.desktop.shortcut.press(); });
+    await until('the bar forward', () => app.evaluate(() => {
+      const b = globalThis.desktop.desk.bar();
+      return !b.win.isMinimized() && b.win.isVisible();
+    }));
+    await bar.evaluate(() => window.desk.act('setShortcut', 'Nope+Q'));
+    await bar.waitForSelector('#shortcut-refused:not([hidden])');
+    expect(await bar.textContent('#shortcut-refused')).toContain('Nope+Q');
+    await bar.evaluate(() => window.desk.act('setShortcut', null));
+    expect(await app.evaluate(() => globalThis.desktop.shortcut.state)).toEqual({ accelerator: null, refused: null });
+    expect(await app.evaluate(() => globalThis.desktop.store.data.shortcut)).toBeNull();
+  } finally { await done(fresh); }
 });
