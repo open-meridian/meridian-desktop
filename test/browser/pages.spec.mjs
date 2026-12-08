@@ -75,7 +75,7 @@ const OPENED = {
   'bar-saveas': { ...STATES.bar, open: ['button[data-open=saveas]'] },
   'bar-rename': { ...STATES.bar, open: ['button[data-open=rename]'] },
   'bar-shortcut': { ...STATES.bar, open: ['button[data-open=shortcut]'] },
-  'bar-shortcut-refused': { page: 'bar.html', info: { ...STATES.bar.info, bar: { ...bar, shortcut: { accelerator: 'Control+Alt+K', refused: 'The desktop could not have Control+Alt+K: another application may hold it.' } } } },
+  'bar-shortcut-refused': { page: 'bar.html', info: { ...STATES.bar.info, bar: { ...bar, shortcut: { accelerator: 'Control+Alt+K', refused: true } } } },
   'bar-browser-sign-in': { page: 'bar.html', info: { ...STATES.bar.info, notice: { kind: 'browser-sign-in' } } },
   'bar-changed-certificate': { page: 'bar.html', info: { ...STATES.bar.info, notice: STATES['frame-changed-certificate'].info.notice } },
   'bar-changed-certificate-fingerprints': { page: 'bar.html', info: { ...STATES.bar.info, notice: STATES['frame-changed-certificate'].info.notice }, open: ['details.prints > summary'] },

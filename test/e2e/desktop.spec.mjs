@@ -474,7 +474,7 @@ test('the global shortcut brings the bar forward; one the operating system refus
     }));
     await bar.evaluate(() => window.desk.act('setShortcut', 'Nope+Q'));
     await bar.waitForSelector('#shortcut-refused:not([hidden])');
-    expect(await bar.textContent('#shortcut-refused')).toContain('Nope+Q');
+    expect(await bar.textContent('#shortcut-refused')).toBe('The shortcut Nope+Q could not be set: another application may hold it, or it is not a shortcut. Choose another.');
     await bar.evaluate(() => window.desk.act('setShortcut', null));
     expect(await app.evaluate(() => globalThis.desktop.shortcut.state)).toEqual({ accelerator: null, refused: null });
     expect(await app.evaluate(() => globalThis.desktop.store.data.shortcut)).toBeNull();

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import layoutFile from '../../src/main/layout-file.js';
 
-const { exported, imported, cleanLayout, cleanName, FORMAT } = layoutFile;
+const { exported, imported, cleanLayout, cleanName, fileName, FORMAT } = layoutFile;
 const deployments = { a1: { id: 'a1', address: 'http://meridian.localhost', name: 'Local', colour: '#2f6fde', pins: ['AA:BB'] } };
 const layout = {
   windows: [{ deployment: 'a1', path: '/plugins/fx?level=open', bounds: { x: 0, y: 0, width: 800, height: 600 }, display: { x: 0, y: 0, width: 1920, height: 1080 }, pinned: true, snapGroup: 1 }],
@@ -52,4 +52,10 @@ test('a desktop layout keeps only what it holds: extra fields are dropped', () =
   assert.deepEqual(Object.keys(cleaned.windows[0]).sort(), ['bounds', 'deployment', 'display', 'path', 'pinned', 'snapGroup']);
   assert.equal(cleaned.token, undefined);
   assert.throws(() => cleanName(''), /1 to 60/);
+});
+
+test('a desktop layout is exported under a file name every system can hold, whatever its name', () => {
+  assert.equal(fileName('Morning'), 'Morning.meridian-desktop-layout.json');
+  assert.equal(fileName('Before signing out, 2026-12-08 14:30'), 'Before signing out, 2026-12-08 14-30.meridian-desktop-layout.json');
+  assert.equal(fileName('a\\b/c:d*e?f"g<h>i|j'), 'a-b-c-d-e-f-g-h-i-j.meridian-desktop-layout.json');
 });

@@ -4,7 +4,7 @@ import { createRequire } from 'node:module';
 import shortcutModule from '../../src/main/shortcut.js';
 
 const require = createRequire(import.meta.url);
-const { acceleratorOf } = require('../../src/renderer/keys.js');
+const { acceleratorOf, shown, refusal } = require('../../src/renderer/keys.js');
 const { Shortcut, DEFAULT } = shortcutModule;
 
 // Electron's globalShortcut, as the operating system answers it: `refuses` lists what it will not grant. Electron 45
@@ -39,9 +39,9 @@ test('a shortcut the operating system refuses, or one that is no shortcut, is re
   const s = new Shortcut(g, () => {});
   const refused = s.set('Control+Alt+K');
   assert.equal(refused.accelerator, 'Control+Alt+K');
-  assert.match(refused.refused, /could not have Control\+Alt\+K/);
+  assert.equal(refused.refused, true);
   for (const nonsense of ['Nope+Q', 'Q', 'Control+Alt', 'Control+Alt+Nope', '']) {
-    assert.match(s.set(nonsense).refused, /could not have/, `${nonsense} is no shortcut`);
+    assert.equal(s.set(nonsense).refused, true, `${nonsense} is no shortcut`);
   }
   assert.equal(g.held.size, 0);
 });
@@ -54,4 +54,14 @@ test('a key pressed with its modifiers is written as a shortcut; a key alone, or
   assert.equal(acceleratorOf(key('F9')), 'F9');
   assert.equal(acceleratorOf(key('KeyM')), null);
   assert.equal(acceleratorOf(key('ShiftLeft', { shiftKey: true })), null);
+});
+
+test('a shortcut is shown as the keys are named on this machine, and a refused one says so in those names', () => {
+  assert.equal(shown('CommandOrControl+Alt+Shift+M', 'darwin'), 'Command+Option+Shift+M');
+  assert.equal(shown('CommandOrControl+Alt+Shift+M', 'win32'), 'Control+Alt+Shift+M');
+  assert.equal(shown('Control+AltGr+K', 'darwin'), 'Control+AltGr+K');
+  assert.equal(shown(null, 'darwin'), 'Off');
+  assert.equal(refusal('CommandOrControl+Alt+Shift+M', 'linux'),
+    'The shortcut Control+Alt+Shift+M could not be set: another application may hold it, or it is not a shortcut. Choose another.');
+  assert.match(refusal('CommandOrControl+Alt+Shift+M', 'darwin'), /^The shortcut Command\+Option\+Shift\+M could not be set/);
 });
