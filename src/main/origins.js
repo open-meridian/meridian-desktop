@@ -67,7 +67,50 @@ function areaInstance(address, target) {
   return m ? m[1] : null;
 }
 
-// A path kept in a setup: on the dashboard's own host, starting with one `/`, no scheme or authority.
+// The plugin instance whose own host a URL is on, `{instance}.plugins.{host}` (its full page), or null.
+function pluginInstance(address, target) {
+  if (!onDeployment(address, target)) return null;
+  const host = new URL(target).hostname.toLowerCase();
+  const suffix = `.plugins.${new URL(address).hostname.toLowerCase()}`;
+  return host.endsWith(suffix) ? host.slice(0, -suffix.length) : null;
+}
+
+const LEVELS = ['admin', 'write', 'read'];
+
+// Where a plugin link followed in the bar opens its window (spec requirement 2, amended 2026-12-08, question 16c):
+// the plugin's full page, through `/plugins/{instance}/enter` at the level the link named; or its area page for
+// Manage and for one of the area's tabs, which are the area's (its Summary and Settings). Null for any other path.
+function openedFromBar(address, target) {
+  const instance = areaInstance(address, target);
+  if (!instance) return null;
+  const asked = new URL(target).searchParams;
+  const level = LEVELS.includes(asked.get('level')) ? asked.get('level') : null;
+  if (level === 'admin' || asked.has('tab')) return `/plugins/${instance}?${asked}`;
+  return `/plugins/${instance}/enter${level ? `?level=${level}` : ''}`;
+}
+
+// A full page as a desktop layout keeps it: its way in, `/plugins/{instance}/enter?path=&level=`, which reopens it at
+// its path (requirement 8). Null for a page that is not a plugin's own host, or one still being entered.
+function fullPagePath(address, target, level) {
+  const instance = pluginInstance(address, target);
+  if (!instance) return null;
+  const url = new URL(target);
+  if (url.pathname.startsWith('/.meridian/')) return null;
+  const asked = new URLSearchParams({ path: `${url.pathname}${url.search}` });
+  if (LEVELS.includes(level)) asked.set('level', level);
+  const kept = `/plugins/${instance}/enter?${asked}`;
+  return isKeptPath(kept) ? kept : null;
+}
+
+// The dashboard path that says whether the person is signed in before a kept window reopens: its area page for a way
+// in (`/enter` redirects either way), else the window's own path.
+function signInCheckPath(kept) {
+  if (!isKeptPath(kept)) return '/';
+  const enter = /^\/plugins\/([a-z0-9](?:[a-z0-9-]*[a-z0-9])?)\/enter(?:\?|$)/.exec(kept);
+  return enter ? `/plugins/${enter[1]}` : kept;
+}
+
+// A path kept in a desktop layout: on the dashboard's own host, starting with one `/`, no scheme or authority.
 function isKeptPath(path) {
   return typeof path === 'string' && path.startsWith('/') && !path.startsWith('//') && !path.includes('\\')
     && !/[\u0000-\u001f]/.test(path) && path.length <= 2048;
@@ -78,4 +121,7 @@ function mayOpenOutside(target) {
   try { return ['https:', 'http:', 'mailto:'].includes(new URL(target).protocol); } catch { return false; }
 }
 
-module.exports = { isLoopbackName, canonicalAddress, onDeployment, hostOnDeployment, plainAllowed, areaInstance, isKeptPath, mayOpenOutside };
+module.exports = {
+  isLoopbackName, canonicalAddress, onDeployment, hostOnDeployment, plainAllowed, areaInstance, pluginInstance, openedFromBar,
+  fullPagePath, signInCheckPath, isKeptPath, mayOpenOutside,
+};

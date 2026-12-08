@@ -9,19 +9,22 @@
   <select id="deployments" aria-label="Deployment"></select>
   <div class="controls">
     <button type="button" data-open="add" title="Add a deployment">Add</button>
-    <button type="button" id="remove" title="Remove this deployment from the desktop">Remove</button>
+    <button type="button" id="remove" title="Remove this deployment from the desktop" aria-label="Remove this deployment">Remove</button>
+    <button type="button" data-open="shortcut" title="The keys that bring the bar forward from anywhere">Shortcut</button>
     <button type="button" data-act="minimize" title="Minimise" aria-label="Minimise">&#8211;</button>
-    <button type="button" data-act="close" title="Quit" aria-label="Quit">&#215;</button>
+    <button type="button" id="quit" data-act="quit">Quit</button>
   </div>
 </div>
-<div class="row wrap" role="group" aria-label="Setups">
-  <select id="setups" aria-label="Setup"></select>
-  <button type="button" id="launch" class="primary">Launch</button>
-  <button type="button" id="save" title="Save the windows open now under this setup's name">Save</button>
-  <button type="button" data-open="saveas">Save as</button>
-  <button type="button" id="default" aria-pressed="false" title="The setup the desktop can launch when it starts">Default</button>
-  <button type="button" id="export">Export</button>
-  <button type="button" id="import">Import</button>
+<div class="row wrap" role="group" aria-label="Desktop layouts">
+  <select id="layouts" aria-label="Desktop layout"></select>
+  <button type="button" id="open" class="primary" title="Open this layout's windows">Open</button>
+  <button type="button" id="save" title="Save the windows open now under this layout's name">Save</button>
+  <button type="button" data-open="saveas" title="Save the windows open now as a new layout">Save as</button>
+  <button type="button" data-open="rename" id="rename-open" title="Rename this layout">Rename</button>
+  <button type="button" id="remove-layout" title="Remove this layout" aria-label="Remove this layout">Remove</button>
+  <button type="button" id="atlaunch" aria-pressed="false" title="Open this layout with the bar when the desktop starts">At launch</button>
+  <button type="button" id="export" title="Export this layout to a file">Export</button>
+  <button type="button" id="import" title="Import a layout from a file">Import</button>
   <span class="build" id="build" hidden></span>
 </div>
 <form class="panel" id="add" hidden>
@@ -31,13 +34,23 @@
   <div class="actions"><button type="submit" class="primary">Add the deployment</button><button type="button" data-close>Cancel</button></div>
 </form>
 <form class="panel" id="saveas" hidden>
-  <label>Setup name<input name="name" required maxlength="60" placeholder="Morning"></label>
-  <label class="check"><span><input type="checkbox" id="atstart"> Launch the default setup when the desktop starts</span></label>
-  <div class="actions"><button type="submit" class="primary">Save the setup</button><button type="button" data-close>Cancel</button></div>
+  <label>Layout name<input name="name" required maxlength="60" placeholder="Morning"></label>
+  <div class="actions"><button type="submit" class="primary">Save the layout</button><button type="button" data-close>Cancel</button></div>
 </form>
+<form class="panel" id="rename" hidden>
+  <label>New name<input name="name" required maxlength="60"></label>
+  <div class="actions"><button type="submit" class="primary">Rename the layout</button><button type="button" data-close>Cancel</button></div>
+</form>
+<form class="panel" id="shortcut" hidden>
+  <label>Shortcut<input name="keys" id="keys" readonly placeholder="Press the keys" autocomplete="off" spellcheck="false"></label>
+  <p class="hint" id="shortcut-now"></p>
+  <div class="actions"><button type="submit" class="primary">Use these keys</button><button type="button" id="shortcut-off">Turn off</button><button type="button" data-close>Cancel</button></div>
+</form>
+<p class="refused" id="shortcut-refused" role="status" hidden></p>
 <p class="refused" id="refused" role="status" hidden></p>
 <div id="notice"></div>
 <script src="notice.js"></script>
+<script src="keys.js"></script>
 <script src="bar.js"></script>
 </body>
 </html>

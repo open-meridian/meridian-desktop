@@ -29,7 +29,7 @@ function snap(moving, others, workArea, near = NEAR) {
   return r;
 }
 
-// Whether two windows touch along an edge they share (for a setup's snap group).
+// Whether two windows touch along an edge they share (for a desktop layout's snap group).
 function touching(a, b) {
   const vertical = (a.x + a.width === b.x || b.x + b.width === a.x) && overlaps(a.y, a.y + a.height, b.y, b.y + b.height);
   const horizontal = (a.y + a.height === b.y || b.y + b.height === a.y) && overlaps(a.x, a.x + a.width, b.x, b.x + b.width);
@@ -64,4 +64,33 @@ function fit(bounds, from, to) {
   };
 }
 
-module.exports = { NEAR, snap, touching, groups, fit };
+// Where a window of a desktop layout opens on the displays there are now (spec requirement 12): as saved when the
+// display it was saved on is still there; else on the display that overlaps that one most, or the nearest, placed by
+// its proportion of the display it was saved on; and never off screen. `displays` are Electron's, with bounds and a
+// work area.
+function placeOn(saved, displays) {
+  const same = saved.display && displays.find((d) => ['x', 'y', 'width', 'height'].every((k) => d.bounds[k] === saved.display[k]));
+  if (same) return saved.bounds;
+  const from = saved.display || saved.bounds;
+  const target = nearest(from, displays);
+  const area = target.workArea;
+  const r = saved.display ? fit(saved.bounds, saved.display, target.bounds) : { ...saved.bounds };
+  const width = Math.min(r.width, area.width), height = Math.min(r.height, area.height);
+  return {
+    x: Math.min(Math.max(r.x, area.x), area.x + area.width - width),
+    y: Math.min(Math.max(r.y, area.y), area.y + area.height - height),
+    width, height,
+  };
+}
+
+// The display that overlaps `rect` most; where none does, the one whose centre is nearest its centre.
+function nearest(rect, displays) {
+  const overlap = (d) => Math.max(0, Math.min(rect.x + rect.width, d.bounds.x + d.bounds.width) - Math.max(rect.x, d.bounds.x))
+    * Math.max(0, Math.min(rect.y + rect.height, d.bounds.y + d.bounds.height) - Math.max(rect.y, d.bounds.y));
+  const centre = (r) => [r.x + r.width / 2, r.y + r.height / 2];
+  const [cx, cy] = centre(rect);
+  const distance = (d) => { const [x, y] = centre(d.bounds); return (x - cx) ** 2 + (y - cy) ** 2; };
+  return [...displays].sort((a, b) => overlap(b) - overlap(a) || distance(a) - distance(b))[0];
+}
+
+module.exports = { NEAR, snap, touching, groups, fit, placeOn };

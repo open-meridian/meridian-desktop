@@ -18,8 +18,11 @@ export function standIn({ name, instances = ['alpha', 'beta'], person = { name: 
     if (url.pathname === '/' && !signed) return page('Sign in', '<h1>Open Meridian</h1><p><a href="/sign-in">Sign in</a> to this deployment.</p>');
     if (url.pathname === '/') {
       const rows = instances.map((i) => `<li class="list-row" data-instance="${i}"><div class="plugin-card"><span class="plugin-name">${i}</span>`
-        + `<a class="plugin-level" data-level="admin" href="/plugins/${i}?level=admin">Manage</a></div></li>`).join('');
-      return page('Home', `<h1>Your plugins</h1><ul class="plugins list">${rows}</ul><p id="cookies">${(req.headers.cookie || '').split(/;\s*/).map((c) => c.split('=')[0]).join(' ')}</p>`);
+        + `<a class="plugin-level" data-level="admin" href="/plugins/${i}?level=admin">Manage</a>`
+        + `<a class="plugin-level" data-level="write" href="/plugins/${i}?level=write">Open</a></div></li>`).join('');
+      // Sign out, as the dashboard's header posts it.
+      const out = '<form method="post" action="/sign-out"><input type="hidden" name="form_token" value="stand-in"><button type="submit" id="sign-out">Sign out</button></form>';
+      return page('Home', `<h1>Your plugins</h1>${out}<ul class="plugins list">${rows}</ul><p id="cookies">${(req.headers.cookie || '').split(/;\s*/).map((c) => c.split('=')[0]).join(' ')}</p>`);
     }
     if (url.pathname === '/sign-in' && req.method === 'GET') {
       if (oidc) return go('https://identity.example.invalid/authorize?client_id=stand-in');
@@ -31,6 +34,11 @@ export function standIn({ name, instances = ['alpha', 'beta'], person = { name: 
       const key = crypto.randomBytes(16).toString('hex');
       sessions.add(key);
       return go('/', { 'set-cookie': `${cookieName}=${key}; Path=/; Max-Age=43200; HttpOnly; SameSite=Lax${tls ? '; Secure' : ''}` });
+    }
+    if (url.pathname === '/sign-out' && req.method === 'POST') {
+      const held = sessionOf(req);
+      if (held) sessions.delete(held[1]);
+      return go('/', { 'set-cookie': `${cookieName}=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax${tls ? '; Secure' : ''}` });
     }
     // A framed page's way in (the dashboard's `/plugins/{instance}/enter`): on to the plugin's own host.
     const enter = /^\/plugins\/([a-z0-9-]+)\/enter$/.exec(url.pathname);
@@ -62,7 +70,7 @@ export function standIn({ name, instances = ['alpha', 'beta'], person = { name: 
   }
 
   function plugin(req, instance) {
-    return page(instance, `<h1>The ${instance} plugin's page</h1><a id="out" href="https://example.org/">example.org</a>`,
+    return page(instance, `<h1>The ${instance} plugin's page</h1><p id="at">${new URL(req.url, 'http://x').pathname}</p><a id="out" href="https://example.org/">example.org</a>`,
       { 'content-security-policy': `frame-ancestors ${tls ? 'https' : 'http'}://${req.headers.host.replace(/^[^.]+\.plugins\./, '')}` });
   }
 

@@ -39,7 +39,7 @@ export async function launch(dir) {
 export function windows(app) {
   return app.evaluate(() => [...globalThis.desktop.desk.all].map((w) => ({
     kind: w.kind, deployment: w.deployment?.id ?? null, path: w.currentPath(), bounds: w.win.getBounds(),
-    pinned: w.win.isAlwaysOnTop(), url: w.view && !w.view.webContents.isDestroyed() ? w.view.webContents.getURL() : null,
+    pinned: w.win.isAlwaysOnTop(), url: w.view?.webContents && !w.view.webContents.isDestroyed() ? w.view.webContents.getURL() : null,
     notice: w.deployment ? globalThis.desktop.desk.notices.get(w.deployment.id) ?? null : null,
   })));
 }

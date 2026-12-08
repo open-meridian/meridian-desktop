@@ -1,5 +1,5 @@
-// The browser check for the pages the desktop draws (its strips), at 375, 582 and 1280 wide and at the narrowest a
-// desktop window may be made (its minWidth, read from src/main/windows.js): no horizontal scroll, the page fits its
+// The browser check for the pages the desktop draws (its strips), at 375, 582 and 1280 wide, at the bar's 420
+// (question 16d), and at the narrowest a desktop window may be made (its minWidth, read from src/main/windows.js): no horizontal scroll, the page fits its
 // own height, and a screenshot of each state is kept. The strips are loaded from the source with a stand-in for the
 // bridge, in each state they can be in.
 //
@@ -20,17 +20,18 @@ const MIN_WIDTH = Number(/minWidth:\s*(\d+)/.exec(WINDOWS)?.[1]);
 if (!(MIN_WIDTH > 0)) throw new Error('the windows\' minWidth is not found in src/main/windows.js');
 const MIN_HEIGHT = Number(/minHeight:\s*(\d+)/.exec(WINDOWS)?.[1]);
 if (!(MIN_HEIGHT > 0)) throw new Error('the windows\' minHeight is not found in src/main/windows.js');
-const WIDTHS = [...new Set([MIN_WIDTH, 375, 582, 1280])];
+const WIDTHS = [...new Set([MIN_WIDTH, 375, 420, 582, 1280])];
 const deployment = { id: 'd1', name: 'Production with a long deployment name', colour: '#c2410c', address: 'https://meridian.example.com' };
 const fp = 'AB:CD:EF:01:23:45:67:89:AB:CD:EF:01:23:45:67:89:AB:CD:EF:01:23:45:67:89:AB:CD:EF:01:23:45:67:89';
-const bar = { deployments: [deployment, { id: 'd2', name: 'Local', colour: '#2f6fde', address: 'http://meridian.localhost' }], active: 'd1', setups: ['Morning', 'Close'], defaultSetup: 'Morning', launchAtStart: false };
+const shortcut = { accelerator: 'CommandOrControl+Alt+Shift+M', refused: null };
+const bar = { deployments: [deployment, { id: 'd2', name: 'Local', colour: '#2f6fde', address: 'http://meridian.localhost' }], active: 'd1', layouts: ['Morning', 'Close of the trading day'], launchLayout: 'Morning', shortcut, quit: 'Quit' };
 const STATES = {
   'frame': { page: 'frame.html', info: { kind: 'plugin', pinned: false, deployment, instance: 'sample-fx-with-a-long-name', notice: null } },
   'frame-first-certificate': { page: 'frame.html', info: { kind: 'plugin', pinned: true, deployment, instance: 'fx', notice: { kind: 'certificate', change: 'first', hostname: 'meridian.example.com', seen: fp } } },
   'frame-changed-certificate': { page: 'frame.html', info: { kind: 'plugin', pinned: false, deployment, instance: 'fx', notice: { kind: 'certificate', change: 'changed', hostname: 'fx.plugins.meridian.example.com', seen: fp, pinned: fp.replace(/AB/g, '12') } } },
   'frame-browser-sign-in': { page: 'frame.html', info: { kind: 'dashboard', pinned: false, deployment, instance: null, notice: { kind: 'browser-sign-in' } } },
   'bar': { page: 'bar.html', info: { kind: 'bar', pinned: false, deployment, instance: null, notice: null, bar, build: 'Unsigned build' } },
-  'bar-empty': { page: 'bar.html', info: { kind: 'bar', pinned: false, deployment: null, instance: null, notice: null, bar: { deployments: [], active: null, setups: [], defaultSetup: null, launchAtStart: false }, build: 'Unsigned build' } },
+  'bar-empty': { page: 'bar.html', info: { kind: 'bar', pinned: false, deployment: null, instance: null, notice: null, bar: { deployments: [], active: null, layouts: [], launchLayout: null, shortcut, quit: 'Exit' }, build: 'Unsigned build' } },
   'bar-signed': { page: 'bar.html', info: { kind: 'bar', pinned: false, deployment, instance: null, notice: null, bar, build: null } },
 };
 
@@ -72,6 +73,9 @@ const OPENED = {
   'frame-changed-certificate-fingerprints': { ...STATES['frame-changed-certificate'], open: ['details.prints > summary'] },
   'bar-add': { ...STATES.bar, open: ['button[data-open=add]'] },
   'bar-saveas': { ...STATES.bar, open: ['button[data-open=saveas]'] },
+  'bar-rename': { ...STATES.bar, open: ['button[data-open=rename]'] },
+  'bar-shortcut': { ...STATES.bar, open: ['button[data-open=shortcut]'] },
+  'bar-shortcut-refused': { page: 'bar.html', info: { ...STATES.bar.info, bar: { ...bar, shortcut: { accelerator: 'Control+Alt+K', refused: true } } } },
   'bar-browser-sign-in': { page: 'bar.html', info: { ...STATES.bar.info, notice: { kind: 'browser-sign-in' } } },
   'bar-changed-certificate': { page: 'bar.html', info: { ...STATES.bar.info, notice: STATES['frame-changed-certificate'].info.notice } },
   'bar-changed-certificate-fingerprints': { page: 'bar.html', info: { ...STATES.bar.info, notice: STATES['frame-changed-certificate'].info.notice }, open: ['details.prints > summary'] },
