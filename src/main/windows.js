@@ -13,7 +13,7 @@ const { snap } = require('./snap');
 
 const PRELOAD = path.join(__dirname, '..', 'preload', 'strip.js');
 const STRIP = { bar: 84, plugin: 36, dashboard: 36 };
-const MIN = { width: 320, height: 200 };
+const MIN = { minWidth: 320, minHeight: 200 };
 
 const STRIP_PREFS = {
   preload: PRELOAD, contextIsolation: true, sandbox: true, nodeIntegration: false, nodeIntegrationInSubFrames: false,
@@ -53,7 +53,7 @@ class DeskWindow {
     this.desk = desk; this.kind = kind; this.deployment = deployment; this.stripHeight = STRIP[kind];
     const size = bounds || (kind === 'bar' ? { width: 420, height: 640 } : { width: 1100, height: 760 });
     this.win = new BaseWindow({
-      ...size, minWidth: MIN.width, minHeight: MIN.height, frame: false, show: true, backgroundColor: '#111318',
+      ...size, ...MIN, frame: false, show: true, backgroundColor: '#111318',
       title: kind === 'bar' ? 'Meridian Desktop' : 'Meridian Desktop window',
     });
     if (pinned) this.win.setAlwaysOnTop(true, 'floating');
@@ -157,14 +157,14 @@ class DeskWindow {
   fit() {
     if (this.win.isMaximized() || this.win.isFullScreen()) return;
     const { width, height } = this.win.getContentBounds();
-    if (this.heightWithView == null) { this.heightWithView = height; this.win.setMinimumSize(MIN.width, STRIP.bar); }
+    if (this.heightWithView == null) { this.heightWithView = height; this.win.setMinimumSize(MIN.minWidth, STRIP.bar); }
     if (height !== this.stripHeight) this.win.setContentSize(width, this.stripHeight);
   }
 
   unfit() {
     if (this.heightWithView == null) return;
     const { width } = this.win.getContentBounds();
-    this.win.setMinimumSize(MIN.width, MIN.height);
+    this.win.setMinimumSize(MIN.minWidth, MIN.minHeight);
     this.win.setContentSize(width, this.heightWithView);
     this.heightWithView = null;
   }
