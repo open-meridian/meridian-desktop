@@ -4,6 +4,8 @@ All notable changes to Meridian Desktop are recorded here, in the [Keep a Change
 
 ## [Unreleased]
 
+## [0.1.2] - 2026-12-08
+
 ### Added
 - A desktop layouts menu on the bar: open, save, rename, remove, export, import, and one layout to open at launch. ([#9](https://github.com/open-meridian/meridian-desktop/pull/9))
 - A keyboard shortcut that brings the bar forward, which you can change or turn off. ([#9](https://github.com/open-meridian/meridian-desktop/pull/9))
