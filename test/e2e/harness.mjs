@@ -60,6 +60,45 @@ export async function pluginPage(area, instance, address) {
     .catch(async (late) => { throw new Error(`${late.message}; the window is at ${area.url()} with frames ${JSON.stringify(area.frames().map((f) => f.url()))}`); });
 }
 
+// The bar window's parts, as the main process lays them out: its content, its strip, its view (or none), and the
+// height the strip asks for (its form's height).
+export function barGeometry(app) {
+  return app.evaluate(async () => {
+    const bar = globalThis.desktop.desk.bar();
+    return {
+      content: bar.win.getContentBounds(), strip: bar.strip.getBounds(), view: bar.view ? bar.view.getBounds() : null,
+      asked: await bar.strip.webContents.executeJavaScript('document.body.scrollHeight'),
+    };
+  });
+}
+
+// A picture of the bar window as the person sees it: each view drawn at its bounds over the window's background,
+// so any part no view covers shows bare. Written as a PNG to `file`.
+export async function barShot(app, file) {
+  const png = await app.evaluate(async ({ BrowserWindow }) => {
+    const bar = globalThis.desktop.desk.bar();
+    const { width, height } = bar.win.getContentBounds();
+    const parts = [];
+    for (const v of [bar.strip, bar.view].filter(Boolean)) parts.push({ b: v.getBounds(), src: (await v.webContents.capturePage()).toDataURL() });
+    const w = new BrowserWindow({ show: false, width, height, useContentSize: true, frame: false, webPreferences: { offscreen: true } });
+    await w.loadURL('about:blank');
+    await w.webContents.executeJavaScript(`(async () => {
+      document.body.style.cssText = 'margin:0;overflow:hidden;background:#111318';
+      for (const p of ${JSON.stringify(parts)}) {
+        const img = new Image(); img.src = p.src;
+        img.style.cssText = 'position:absolute;left:' + p.b.x + 'px;top:' + p.b.y + 'px;width:' + p.b.width + 'px;height:' + p.b.height + 'px';
+        document.body.append(img); await img.decode();
+      }
+    })()`);
+    await new Promise((r) => setTimeout(r, 200));
+    const out = (await w.webContents.capturePage({ x: 0, y: 0, width, height })).toPNG().toString('base64');
+    w.destroy();
+    return out;
+  });
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, Buffer.from(png, 'base64'));
+}
+
 export const strip = (app, kind = 'bar') => page(app, (u) => u === `app://desk/${kind === 'bar' ? 'bar' : 'frame'}.html`, `the ${kind} strip`);
 
 export async function signIn(view, person) {

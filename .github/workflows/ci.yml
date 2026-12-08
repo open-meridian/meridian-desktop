@@ -96,6 +96,9 @@ jobs:
       - name: The desktop against stand-in deployments
         run: xvfb-run -a npm run test:desktop -- desktop.spec.mjs
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with: { name: bar-shots, path: test-results/bar-shots, if-no-files-found: ignore }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: failure()
         with: { name: desktop-stand-in, path: test-results, if-no-files-found: ignore }
 

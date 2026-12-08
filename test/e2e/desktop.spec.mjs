@@ -3,7 +3,7 @@
 import { test, expect } from '@playwright/test';
 import fs from 'node:fs';
 import path from 'node:path';
-import { launch, profile, windows, page, pluginPage, strip, signIn, deploymentA, standIn, certificate, until } from './harness.mjs';
+import { launch, profile, windows, page, pluginPage, strip, signIn, deploymentA, standIn, certificate, until, barGeometry, barShot, REPO } from './harness.mjs';
 
 test.describe.configure({ mode: 'serial' });
 
@@ -21,6 +21,44 @@ test.afterAll(async () => {
   if (app) await app.close().catch(() => {});
   for (const s of [A, B, oidc]) await s?.close();
   fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('on first run the bar is only its form: no part of the window is left without a view', async () => {
+  const fresh = profile();
+  const shots = path.join(REPO, 'test-results', 'bar-shots');
+  const first = await launch(fresh);
+  // Waits for the bar's geometry to pass `check`, then pictures the window; the picture is taken red or green.
+  const settle = async (what, check, shot) => {
+    let g;
+    try { g = await until(what, async () => { const now = await barGeometry(first); return check(now) ? now : null; }, 10_000); }
+    catch (late) { await barShot(first, path.join(shots, shot)); throw new Error(`${late.message}: ${JSON.stringify(await barGeometry(first))}`); }
+    await barShot(first, path.join(shots, shot));
+    return g;
+  };
+  // The window is the strip's height, the form's own (as the strip asks it, between its base and its cap), and the
+  // strip covers all of it.
+  const onlyTheForm = (g) => !g.view && g.strip.y === 0 && g.strip.height === g.content.height
+    && g.content.height === Math.max(84, Math.min(g.asked, 420));
+  try {
+    const bar = await strip(first);
+    await bar.waitForSelector('#add input[name=address]');
+    const alone = await settle('the bar to be only its form', onlyTheForm, '1-first-run.png');
+
+    // A deployment added: its view opens below the strip and fills the window, which takes its size back.
+    await bar.fill('#add input[name=address]', B.address);
+    await bar.click('#add button[type=submit]');
+    await page(first, (u) => new URL(u).origin === B.address, 'the bar\'s view of B');
+    await settle('the view to fill the window', (g) => g.view && g.view.y === g.strip.height && g.view.x === 0
+      && g.view.width === g.content.width && g.strip.height + g.view.height === g.content.height
+      && g.content.height === 640 && g.content.width === alone.content.width, '2-deployment-added.png');
+
+    // Removed again: the bar is only its form once more.
+    await bar.click('#remove');
+    await settle('the bar to be only its form again', onlyTheForm, '3-deployment-removed.png');
+  } finally {
+    await first.close();
+    fs.rmSync(fresh, { recursive: true, force: true });
+  }
 });
 
 test('a deployment is added, and its local account signs in inside the window', async () => {
