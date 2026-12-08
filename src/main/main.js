@@ -143,7 +143,7 @@ const BAR_ACTIONS = {
     for (const each of [...desk.all]) if (each.kind !== 'bar' && each.deployment?.id === id) each.win.close();
     store.removeDeployment(id);
     const next = store.deployment(store.data.active);
-    if (next) w.attach(next, '/'); else if (w.view) { w.win.contentView.removeChildView(w.view); w.view.webContents.close(); w.view = null; w.deployment = null; }
+    if (next) w.attach(next, '/'); else w.detach();
     return barState();
   },
   selectDeployment: (w, id) => { const d = store.deployment(id); if (d) { store.setActive(id); w.attach(d, '/'); } return barState(); },

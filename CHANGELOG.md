@@ -2,6 +2,11 @@
 
 All notable changes to Meridian Desktop are recorded here, in the [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) format.
 
+## [0.1.1] - Unreleased
+
+### Fixed
+- Before a deployment is added, the first window no longer shows an empty area below the form. ([#8](https://github.com/open-meridian/meridian-desktop/pull/8))
+
 ## [0.1.0] - Unreleased
 
 ### Added

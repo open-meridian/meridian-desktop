@@ -13,6 +13,7 @@ const { snap } = require('./snap');
 
 const PRELOAD = path.join(__dirname, '..', 'preload', 'strip.js');
 const STRIP = { bar: 84, plugin: 36, dashboard: 36 };
+const MIN = { width: 320, height: 200 };
 
 const STRIP_PREFS = {
   preload: PRELOAD, contextIsolation: true, sandbox: true, nodeIntegration: false, nodeIntegrationInSubFrames: false,
@@ -52,7 +53,7 @@ class DeskWindow {
     this.desk = desk; this.kind = kind; this.deployment = deployment; this.stripHeight = STRIP[kind];
     const size = bounds || (kind === 'bar' ? { width: 420, height: 640 } : { width: 1100, height: 760 });
     this.win = new BaseWindow({
-      ...size, minWidth: 320, minHeight: 200, frame: false, show: true, backgroundColor: '#111318',
+      ...size, minWidth: MIN.width, minHeight: MIN.height, frame: false, show: true, backgroundColor: '#111318',
       title: kind === 'bar' ? 'Meridian Desktop' : 'Meridian Desktop window',
     });
     if (pinned) this.win.setAlwaysOnTop(true, 'floating');
@@ -80,6 +81,7 @@ class DeskWindow {
     this.deployment = deployment;
     this.view = new WebContentsView({ webPreferences: pagePrefs(this.desk.hooks.partitionFor(deployment)) });
     this.win.contentView.addChildView(this.view);
+    this.unfit();
     this.guard(this.view.webContents);
     this.attempted = new URL(target || '/', deployment.address).href;
     this.view.webContents.loadURL(this.attempted).catch(() => {});
@@ -132,11 +134,45 @@ class DeskWindow {
     this.view.webContents.loadURL(this.attempted || this.deployment.address).catch(() => {});
   }
 
+  // The bar with no deployment open has no view, removed by the bar's own action.
+  detach() {
+    if (!this.view) return;
+    this.win.contentView.removeChildView(this.view);
+    this.view.webContents.close();
+    this.view = null; this.deployment = null;
+    this.layout();
+  }
+
   layout() {
+    if (this.kind === 'bar' && !this.view) this.fit();
     const { width, height } = this.win.getContentBounds();
-    const h = Math.min(this.stripHeight, height);
+    // With no view, the strip is all the window shows, so it covers all of it (a maximised bar keeps its size).
+    const h = this.view ? Math.min(this.stripHeight, height) : height;
     this.strip.setBounds({ x: 0, y: 0, width, height: h });
     if (this.view) this.view.setBounds({ x: 0, y: h, width, height: Math.max(0, height - h) });
+  }
+
+  // The bar with no deployment open is only its strip: the window takes the strip's height, so nothing shows below
+  // the form, and takes its own height back when a deployment's view opens.
+  fit() {
+    if (this.win.isMaximized() || this.win.isFullScreen()) return;
+    const { width, height } = this.win.getContentBounds();
+    if (this.heightWithView == null) { this.heightWithView = height; this.win.setMinimumSize(MIN.width, STRIP.bar); }
+    if (height !== this.stripHeight) this.win.setContentSize(width, this.stripHeight);
+  }
+
+  unfit() {
+    if (this.heightWithView == null) return;
+    const { width } = this.win.getContentBounds();
+    this.win.setMinimumSize(MIN.width, MIN.height);
+    this.win.setContentSize(width, this.heightWithView);
+    this.heightWithView = null;
+  }
+
+  // Where the window is, at the height it has with a view: what a setup keeps, even while the bar is only its strip.
+  bounds() {
+    const b = this.win.getBounds();
+    return this.heightWithView == null ? b : { ...b, height: b.height - this.win.getContentBounds().height + this.heightWithView };
   }
 
   setStripHeight(px) {
