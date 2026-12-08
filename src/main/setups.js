@@ -25,7 +25,7 @@ class Setups {
         deployment: w.deployment.id, path: w.currentPath(), bounds: bounds[i],
         display: screen.getDisplayMatching(bounds[i]).bounds, pinned: w.win.isAlwaysOnTop(), snapGroup: snapGroup[i],
       })),
-      bar: bar ? { bounds: bar.win.getBounds(), display: screen.getDisplayMatching(bar.win.getBounds()).bounds } : null,
+      bar: bar ? { bounds: bar.bounds(), display: screen.getDisplayMatching(bar.win.getBounds()).bounds } : null,
     };
   }
 
