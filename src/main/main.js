@@ -9,6 +9,7 @@ const { Store } = require('./store');
 const { Desk } = require('./windows');
 const { Layouts } = require('./layouts');
 const { Shortcut } = require('./shortcut');
+const { refusal } = require('../renderer/keys');
 const partitions = require('./partitions');
 const updates = require('./updates');
 const build = require('./build');
@@ -249,7 +250,7 @@ app.whenReady().then(() => {
   layouts = new Layouts({ store, desk, openWindow, signedIn, openSignIn });
   shortcut = new Shortcut(globalShortcut, bringBarForward);
   shortcut.set(store.data.shortcut);
-  if (shortcut.state.refused) log(shortcut.state.refused);
+  if (shortcut.state.refused) log(refusal(shortcut.state.accelerator, process.platform));
   servePages();
   wireIpc();
   const active = store.deployment(store.data.active);

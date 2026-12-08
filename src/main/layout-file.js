@@ -82,4 +82,8 @@ function imported(text) {
   return { name: cleanName(file.name), deployments, layout: cleanLayout(file, (ref) => refs.has(ref)) };
 }
 
-module.exports = { FORMAT, SETUP_FORMAT, MOST_WINDOWS, cleanLayout, cleanName, exported, imported };
+// The file a desktop layout is exported to by default: a name may hold characters no Windows file name can (a time's
+// colon), so each becomes a hyphen. Import reads any .json by its format, so files named otherwise still open.
+function fileName(name) { return `${String(name).replace(/[\\/:*?"<>|]/g, '-')}.meridian-desktop-layout.json`; }
+
+module.exports = { FORMAT, SETUP_FORMAT, MOST_WINDOWS, cleanLayout, cleanName, exported, imported, fileName };

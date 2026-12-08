@@ -19,4 +19,16 @@ function acceleratorOf(e, platform) {
   return [...mods, key].join('+');
 }
 
-if (typeof module !== 'undefined') module.exports = { acceleratorOf };
+// A shortcut as the person reads it on this machine: macOS calls Alt Option.
+function shown(accelerator, platform) {
+  if (!accelerator) return 'Off';
+  const names = { CommandOrControl: platform === 'darwin' ? 'Command' : 'Control', Alt: platform === 'darwin' ? 'Option' : 'Alt' };
+  return accelerator.split('+').map((k) => names[k] || k).join('+');
+}
+
+// Why a shortcut is not set, in the names the person reads.
+function refusal(accelerator, platform) {
+  return `The shortcut ${shown(accelerator, platform)} could not be set: another application may hold it, or it is not a shortcut. Choose another.`;
+}
+
+if (typeof module !== 'undefined') module.exports = { acceleratorOf, shown, refusal };

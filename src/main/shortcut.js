@@ -34,7 +34,7 @@ class Shortcut {
     if (granted) this.held = wanted;
     this.state = {
       accelerator: wanted,
-      refused: granted ? null : `The desktop could not have ${wanted}: another application may hold it, or it is not a shortcut. Choose another.`,
+      refused: granted ? null : true, // the bar says why, in the key names of the machine (src/renderer/keys.js)
     };
     return this.state;
   }

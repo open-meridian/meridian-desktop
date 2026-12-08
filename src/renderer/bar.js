@@ -18,11 +18,6 @@ async function act(action, arg) {
 
 function fit() { window.desk.act('height', document.body.scrollHeight); }
 
-// The shortcut as the person reads it on this machine.
-function shown(accelerator) {
-  if (!accelerator) return 'Off';
-  return accelerator.replace('CommandOrControl', platform === 'darwin' ? 'Command' : 'Control');
-}
 
 async function draw() {
   const info = await window.desk.info();
@@ -46,9 +41,9 @@ async function draw() {
     : [option('', 'No layout saved', true)]));
   for (const id of ['open', 'save', 'rename-open', 'remove-layout', 'atlaunch', 'export']) $(id).disabled = !state.layouts.length;
   $('atlaunch').setAttribute('aria-pressed', String(!!state.launchLayout && layouts.value === state.launchLayout));
-  $('shortcut-now').textContent = `Now: ${shown(state.shortcut.accelerator)}`;
+  $('shortcut-now').textContent = `Now: ${shown(state.shortcut.accelerator, platform)}`;
   $('shortcut-refused').hidden = !state.shortcut.refused;
-  $('shortcut-refused').textContent = state.shortcut.refused || '';
+  $('shortcut-refused').textContent = state.shortcut.refused ? refusal(state.shortcut.accelerator, platform) : '';
   if (!state.deployments.length) $('add').hidden = false;
   renderNotice($('notice'), info.notice);
   fit();

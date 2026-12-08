@@ -6,7 +6,7 @@
 const fs = require('node:fs');
 const { screen, dialog } = require('electron');
 const { groups, placeOn } = require('./snap');
-const { cleanLayout, cleanName, exported, imported } = require('./layout-file');
+const { cleanLayout, cleanName, exported, imported, fileName } = require('./layout-file');
 
 class Layouts {
   constructor({ store, desk, openWindow, signedIn, openSignIn }) {
@@ -108,7 +108,7 @@ class Layouts {
     if (!layout) throw new Error(`No desktop layout is called ${name}.`);
     let target = filePath;
     if (!target) {
-      const chosen = await dialog.showSaveDialog({ title: 'Export the desktop layout', defaultPath: `${name}.meridian-layout.json`, filters: [{ name: 'Desktop layout', extensions: ['json'] }] });
+      const chosen = await dialog.showSaveDialog({ title: 'Export the desktop layout', defaultPath: fileName(name), filters: [{ name: 'Desktop layout', extensions: ['json'] }] });
       if (chosen.canceled || !chosen.filePath) return null;
       target = chosen.filePath;
     }

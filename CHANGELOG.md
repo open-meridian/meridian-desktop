@@ -7,13 +7,13 @@ All notable changes to Meridian Desktop are recorded here, in the [Keep a Change
 ### Added
 - A desktop layouts menu on the bar: open, save, rename, remove, export, import, and one layout to open at launch. ([#9](https://github.com/open-meridian/meridian-desktop/pull/9))
 - A keyboard shortcut that brings the bar forward, which you can change or turn off. ([#9](https://github.com/open-meridian/meridian-desktop/pull/9))
-- Signing out of a deployment closes its windows, after offering to save the desktop layout. ([#9](https://github.com/open-meridian/meridian-desktop/pull/9))
 
 ### Changed
 - Setups are now called desktop layouts; saved setups and exported setup files open as desktop layouts. ([#9](https://github.com/open-meridian/meridian-desktop/pull/9))
 - A plugin opened from the bar shows its own page; Manage opens its page in the dashboard. ([#9](https://github.com/open-meridian/meridian-desktop/pull/9))
 - A desktop layout saved on more displays than the machine has opens every window on screen. ([#9](https://github.com/open-meridian/meridian-desktop/pull/9))
-- The bar's Quit is labelled as the operating system labels it: Exit on Windows. ([#9](https://github.com/open-meridian/meridian-desktop/pull/9))
+- The bar's Quit button is labelled Exit on Windows. ([#9](https://github.com/open-meridian/meridian-desktop/pull/9))
+- Signing out of a deployment closes its windows, after offering to save the desktop layout. ([#9](https://github.com/open-meridian/meridian-desktop/pull/9))
 
 ## [0.1.1] - 2026-12-08
 
