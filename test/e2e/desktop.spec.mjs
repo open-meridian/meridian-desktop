@@ -417,29 +417,35 @@ test('a desktop layout saved on three displays opens on the displays there are, 
 });
 
 test('Quit is the desktop\'s own, labelled as the operating system labels it, and a page cannot quit', async () => {
-  const { fresh, bar, view } = await freshWithA();
+  const { fresh, bar } = await freshWithA();
   try {
     await openFromBar(A.instances[0]);
     const label = process.platform === 'win32' ? 'Exit' : 'Quit';
     expect((await bar.textContent('#quit')).trim()).toBe(label);
     const before = (await windows(app)).length;
     // Every deployment view tries to close its window: none closes, and the desktop stays.
-    await app.evaluate(() => { for (const w of globalThis.desktop.desk.all) w.view?.webContents.executeJavaScript('window.close()').catch(() => {}); });
+    const paths = (await windows(app)).map((w) => w.path).sort();
+    // The page's own timer closes it, as a page's script would.
+    await app.evaluate(() => { for (const w of globalThis.desktop.desk.all) w.view?.webContents.executeJavaScript('setTimeout(() => window.close(), 50); 0').catch(() => {}); });
     await new Promise((r) => setTimeout(r, 1500));
     expect((await windows(app)).length).toBe(before);
-    expect(await view.evaluate(() => document.title)).toBeTruthy();
-    expect(await app.evaluate(() => [...globalThis.desktop.desk.all].every((w) => w.view && !w.view.webContents.isDestroyed()))).toBe(true);
+    // Each window shows its page again, in a view of its own.
+    await until('every page back', async () => app.evaluate(() => [...globalThis.desktop.desk.all]
+      .every((w) => w.view?.webContents && !w.view.webContents.isDestroyed() && !w.view.webContents.isLoading() && w.view.webContents.getURL())));
+    expect((await windows(app)).map((w) => w.path).sort()).toEqual(paths);
   } finally { await done(fresh); }
 });
 
 test('signing out closes that deployment\'s windows, offers to save the desktop layout, and shows the sign-in window', async () => {
-  const { fresh, view } = await freshWithA();
+  const { fresh } = await freshWithA();
   try {
     await openFromBar(A.instances[0]);
     await openFromBar(A.instances[A.instances.length > 1 ? 1 : 0]);
     const open = (await windows(app)).filter((w) => w.kind === 'plugin').map((w) => w.path);
     await answering(0);
-    await view.click('#sign-out, form[action="/sign-out"] button');
+    // As openFromBar does: a link the desktop stopped leaves Playwright waiting on a navigation that never ends.
+    await app.evaluate(() => globalThis.desktop.desk.bar().view.webContents.executeJavaScript(
+      `document.querySelector('form[action="/sign-out"] button').click()`));
     await until('the windows closed', async () => (await windows(app)).every((w) => w.kind === 'bar'));
     const asked = await app.evaluate(() => globalThis.asked);
     expect(asked.length).toBe(1);

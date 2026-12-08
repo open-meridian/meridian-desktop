@@ -1,11 +1,11 @@
 // The Workspace and the desk, two plugins of a real deployment (ci/workspace-desk.sh), each in a desktop window of
-// its own, opened from the bar at View, with no data plugin launched. Run in order: each builds on the profile the
+// its own on its full page, opened from the bar at View, with no data plugin launched. Run in order: each builds on the profile the
 // one before left. Needs CI's deployment: DESKTOP_DEPLOYMENT, DESKTOP_PERSON_FILE, DESKTOP_PERSON2_FILE and
 // DESKTOP_ACCOUNTS (ci/grant.mjs). Screenshots go to test-results/workspace-desk-shots.
 import { test, expect } from '@playwright/test';
 import fs from 'node:fs';
 import path from 'node:path';
-import { launch, profile, windows, page, pluginPage, strip, signIn, until, REPO } from './harness.mjs';
+import { launch, profile, windows, page, strip, signIn, until, REPO } from './harness.mjs';
 
 test.describe.configure({ mode: 'serial' });
 
@@ -32,7 +32,9 @@ test.skip(!ADDRESS, 'needs CI\'s deployment with the Workspace and the desk (ci/
 
 const person = (variable) => JSON.parse(fs.readFileSync(process.env[variable], 'utf8'));
 const accounts = () => JSON.parse(fs.readFileSync(process.env.DESKTOP_ACCOUNTS, 'utf8'));
-const areaOf = (i) => (u) => { const x = new URL(u); return x.origin === ADDRESS && x.pathname === `/plugins/${i}`; };
+// A plugin's full page: top-level on its own host, past its way in.
+const hostOf = (i) => `${i}.plugins.${new URL(ADDRESS).hostname}`;
+const fullPage = (theApp, i) => page(theApp, (u) => { const x = new URL(u); return x.hostname === hostOf(i) && !x.pathname.startsWith('/.meridian/'); }, `${i}'s full page`);
 
 let app, dir;
 const areas = {};
@@ -56,7 +58,7 @@ async function addAndSignIn(theApp, who) {
   return view;
 }
 
-// The plugin's View, opened from the bar's home page as the person opens it; its area page.
+// The plugin's View, opened from the bar's home page as the person opens it; its full page.
 async function openAtView(theApp, home, instance) {
   const link = `li[data-instance="${instance}"] a.plugin-level[data-level="read"]`;
   const offered = await home.$$eval(`li[data-instance="${instance}"] a.plugin-level`, (as) => as.map((a) => `${a.dataset.level} ${a.getAttribute('href')}`));
@@ -64,7 +66,7 @@ async function openAtView(theApp, home, instance) {
   // Clicked from the main process: Playwright waits forever on a navigation the desktop cancels.
   await theApp.evaluate((_e, l) => globalThis.desktop.desk.bar().view.webContents.executeJavaScript(
     `document.querySelector('${l}').click()`), link);
-  return page(theApp, areaOf(instance), `${instance}'s area page`);
+  return fullPage(theApp, instance);
 }
 
 // What a window's strip names: the deployment, and what the window shows.
@@ -81,15 +83,13 @@ const resize = (theApp, instance, width, height) => theApp.evaluate((_e, [i, w, 
 
 const sideways = (frame) => frame.evaluate(() => [document.documentElement.scrollWidth, document.documentElement.clientWidth]);
 
-// Whether the area and the plugin's page fit across, as drawn now; a screenshot of each either way.
-async function fits(area, instance, shot) {
+// Whether the plugin's full page fits across, as drawn now; a screenshot either way.
+async function fits(full, instance, shot) {
   await new Promise((r) => setTimeout(r, 3000));
-  const framed = await pluginPage(area, instance, ADDRESS);
-  const [areaWide, areaRoom] = await sideways(area.mainFrame());
-  const [pageWide, pageRoom] = await sideways(framed);
-  await area.screenshot({ path: path.join(SHOTS, `${shot}.png`) });
-  console.log(`${shot}: the area ${areaWide}px in ${areaRoom}px, the page ${pageWide}px in ${pageRoom}px`);
-  return areaWide > areaRoom || pageWide > pageRoom ? [`${shot}: area ${areaWide}/${areaRoom}, page ${pageWide}/${pageRoom}`] : [];
+  const [pageWide, pageRoom] = await sideways(full.mainFrame());
+  await full.screenshot({ path: path.join(SHOTS, `${shot}.png`) });
+  console.log(`${shot}: the page ${pageWide}px in ${pageRoom}px`);
+  return pageWide > pageRoom ? [`${shot}: page ${pageWide}/${pageRoom}`] : [];
 }
 
 // Every frame's words, the area's own and each nested frame's, until one says `what`.
@@ -108,15 +108,16 @@ async function said(area, what, ms = 120_000) {
 
 const show = (desk, panel) => desk.locator('.dv-tab', { hasText: PANELS[panel] }).first().click();
 
-test('the bar opens the Workspace and the desk at View, each in its window, framed and named', async () => {
+test('the bar opens the Workspace and the desk at View, each in its window on its full page, named', async () => {
   app = await launch(dir);
   const home = await addAndSignIn(app, person('DESKTOP_PERSON_FILE'));
   for (const instance of PLUGINS) {
-    const area = await openAtView(app, home, instance);
-    const framed = await pluginPage(area, instance, ADDRESS);
-    expect(new URL(framed.url()).hostname).toBe(`${instance}.plugins.${new URL(ADDRESS).hostname}`);
-    expect(new URL(area.url()).searchParams.get('level')).toBe('read');
-    areas[instance] = area;
+    const full = await openAtView(app, home, instance);
+    expect(new URL(full.url()).hostname).toBe(hostOf(instance));
+    expect(full.frames()[0]).toBe(full.mainFrame());
+    const kept = await until(`${instance}'s window kept at its way in`, async () => (await windows(app)).find((w) => w.kind === 'plugin' && w.path?.startsWith(`/plugins/${instance}/enter?`))?.path);
+    expect(new URLSearchParams(kept.split('?')[1]).get('level')).toBe('read');
+    areas[instance] = full;
     const [dep, what] = await until(`${instance}'s strip drawn`, async () => {
       const named = await stripOf(app, instance);
       return named[0] && named[1] ? named : null;
@@ -129,8 +130,8 @@ test('the bar opens the Workspace and the desk at View, each in its window, fram
 });
 
 test('one sign-in holds in both windows, and the desk names pat\'s account alone', async () => {
-  for (const instance of PLUGINS) expect(new URL(areas[instance].url()).pathname).not.toBe('/sign-in');
-  const desk = await pluginPage(areas.desk, 'desk', ADDRESS);
+  for (const instance of PLUGINS) expect(new URL(areas[instance].url()).hostname).toBe(hostOf(instance));
+  const desk = areas.desk;
   await show(desk, 'blotter');
   const held = desk.locator('[data-panel=blotter] [data-accounts]');
   const shown = await until('the blotter\'s accounts', async () => (await held.getAttribute('data-accounts')) || null);
@@ -140,14 +141,14 @@ test('one sign-in holds in both windows, and the desk names pat\'s account alone
 test('with no data plugin entitled, the Workspace\'s FX widgets and the desk\'s watchlist and chart say so', async () => {
   const workspace = areas.workspace;
   // The Workspace opens on its Apps page; the person opens the starter dashboard from it.
-  const apps = await pluginPage(workspace, 'workspace', ADDRESS);
+  const apps = workspace;
   await until('the Workspace\'s Apps page', () => /\/app/.test(apps.url()) || null);
   await apps.getByText(STARTER, { exact: true }).first().click({ timeout: 60_000 });
   const workspaceSaid = await said(workspace, WORKSPACE_MISSING);
   console.log(`the Workspace's FX widgets: ${workspaceSaid}`);
   expect(workspaceSaid).toMatch(WORKSPACE_MISSING);
   await workspace.screenshot({ path: path.join(SHOTS, 'workspace-missing.png') });
-  const desk = await pluginPage(areas.desk, 'desk', ADDRESS);
+  const desk = areas.desk;
   await show(desk, 'picker');
   for (const panel of ['watchlist', 'chart']) {
     await show(desk, panel);
@@ -163,7 +164,7 @@ test('with no data plugin entitled, the Workspace\'s FX widgets and the desk\'s 
 test('the desk\'s panels dock, tab and float', async () => {
   await resize(app, 'desk', 1280, HEIGHT + STRIP);
   await areas.desk.reload();
-  const desk = await pluginPage(areas.desk, 'desk', ADDRESS);
+  const desk = areas.desk;
   const tabs = await until('every panel\'s tab', async () => {
     const t = await desk.locator('.dv-tab').allInnerTexts();
     return Object.values(PANELS).every((title) => t.some((x) => x.includes(title))) ? t : null;
@@ -189,7 +190,7 @@ test('each window fits at 375, 582 and 1280 wide with no sideways scroll', async
   expect(wide, 'windows that scroll sideways').toEqual([]);
 });
 
-test('a setup with both windows is saved, relaunched, exported and imported', async () => {
+test('a desktop layout with both windows is saved, opened again, exported and imported', async () => {
   const saved = await app.evaluate(() => [...globalThis.desktop.desk.all].filter((w) => w.kind === 'plugin')
     .map((w) => ({ path: w.currentPath(), bounds: w.win.getBounds() })));
   expect(saved.length).toBe(PLUGINS.length);
@@ -197,9 +198,9 @@ test('a setup with both windows is saved, relaunched, exported and imported', as
   await bar.click('button[data-open=saveas]');
   await bar.fill('#saveas input[name=name]', 'Both');
   await bar.click('#saveas button[type=submit]');
-  await until('the setup saved', () => app.evaluate(() => !!globalThis.desktop.store.data.setups.Both));
+  await until('the desktop layout saved', () => app.evaluate(() => !!globalThis.desktop.store.data.layouts.Both));
   const file = path.join(dir, 'both.json');
-  await app.evaluate((_e, f) => globalThis.desktop.setups.exportTo('Both', f), file);
+  await app.evaluate((_e, f) => globalThis.desktop.layouts.exportTo('Both', f), file);
   expect(fs.readFileSync(file, 'utf8')).not.toMatch(/meridian_session|password|pins/);
   await app.close();
 
@@ -209,21 +210,21 @@ test('a setup with both windows is saved, relaunched, exported and imported', as
       return w.length === saved.length ? w : null;
     });
     for (const s of saved) expect(wins.find((w) => w.path === s.path)?.bounds, s.path).toEqual(s.bounds);
-    for (const instance of PLUGINS) await pluginPage(await page(theApp, areaOf(instance), `${instance}'s area page`), instance, ADDRESS);
+    for (const instance of PLUGINS) await fullPage(theApp, instance);
   };
   app = await launch(dir);
   const relaunchBar = await strip(app);
-  await relaunchBar.selectOption('#setups', 'Both');
-  await relaunchBar.click('#launch');
+  await relaunchBar.selectOption('#layouts', 'Both');
+  await relaunchBar.click('#open');
   await back(app);
   await app.close();
 
   const fresh = profile();
   try {
     app = await launch(fresh);
-    await app.evaluate((_e, f) => globalThis.desktop.setups.importFrom(f), file);
+    await app.evaluate((_e, f) => globalThis.desktop.layouts.importFrom(f), file);
     await strip(app);
-    await app.evaluate(() => globalThis.desktop.setups.launch('Both'));
+    await app.evaluate(() => globalThis.desktop.layouts.open('Both'));
     const signInView = await page(app, (u) => new URL(u).origin === ADDRESS && new URL(u).pathname === '/sign-in', 'one sign-in window');
     await signIn(signInView, person('DESKTOP_PERSON_FILE'));
     await back(app);
@@ -239,8 +240,7 @@ test('sam, in a desktop of their own, sees their own account alone in the desk',
   try {
     app = await launch(own);
     const home = await addAndSignIn(app, person('DESKTOP_PERSON2_FILE'));
-    const area = await openAtView(app, home, 'desk');
-    const desk = await pluginPage(area, 'desk', ADDRESS);
+    const desk = await openAtView(app, home, 'desk');
     await show(desk, 'blotter');
     const held = desk.locator('[data-panel=blotter] [data-accounts]');
     const shown = await until('sam\'s blotter\'s accounts', async () => (await held.getAttribute('data-accounts')) || null);
@@ -257,11 +257,11 @@ test('sam, in a desktop of their own, sees their own account alone in the desk',
 test('each window fits at the desktop\'s minimum window size with no sideways scroll', async () => {
   app = await launch(dir);
   const bar = await strip(app);
-  await bar.selectOption('#setups', 'Both');
-  await bar.click('#launch');
+  await bar.selectOption('#layouts', 'Both');
+  await bar.click('#open');
   const wide = [];
   for (const instance of PLUGINS) {
-    const area = await page(app, areaOf(instance), `${instance}'s area page`);
+    const area = await fullPage(app, instance);
     const bounds = await app.evaluate((_e, [i, w, h]) => {
       const d = [...globalThis.desktop.desk.all].find((x) => x.kind === 'plugin' && x.currentPath()?.startsWith(`/plugins/${i}`));
       d.win.setSize(w, h);

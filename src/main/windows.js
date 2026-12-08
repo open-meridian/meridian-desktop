@@ -1,14 +1,17 @@
 'use strict';
 // A desktop window is one BaseWindow holding two WebContentsViews (spec, decision 1):
 // - the strip, loaded from the application (app://desk/), the only view with a preload. It names what the window
-//   shows (deployment, plugin) and holds the controls; for the bar it also holds the deployments and setups;
+//   shows (deployment, plugin) and holds the controls; for the bar it also holds the deployments, the desktop
+//   layouts, the shortcut and Quit;
 // - under it, the deployment view, in that deployment's partition, with no preload, no Node, no IPC and no
-//   <webview>, showing a dashboard page top-level: a plugin's area page (`/plugins/{instance}?level=&tab=`),
-//   or for the bar, the plugins home until the dashboard's bar page ships.
+//   <webview>, showing a page top-level: a plugin's full page on its own host, entered through
+//   `/plugins/{instance}/enter` (the default, requirement 2 as amended 2026-12-08), or a dashboard page: a plugin's
+//   area page (`/plugins/{instance}?level=&tab=`), or for the bar, the plugins home until the dashboard's bar page
+//   ships.
 // A page never draws the strip, and the two share no DOM and no channel.
 const path = require('node:path');
 const { BaseWindow, WebContentsView, screen, app } = require('electron');
-const { onDeployment, areaInstance } = require('./origins');
+const { onDeployment, areaInstance, pluginInstance, openedFromBar, fullPagePath } = require('./origins');
 const { snap } = require('./snap');
 
 const PRELOAD = path.join(__dirname, '..', 'preload', 'strip.js');
@@ -28,7 +31,8 @@ function pagePrefs(partition) {
 }
 
 class Desk {
-  // hooks: partitionFor(deployment) -> partition name, hardened; openOutside(url); notify(); onClosed(win)
+  // hooks: partitionFor(deployment) -> partition name, hardened; openOutside(url); notify(); onClosed(win);
+  // onSignedOut(deployment, win), when a page of the deployment has signed the person out
   constructor(hooks) { this.hooks = hooks; this.all = new Set(); this.notices = new Map(); }
 
   byStrip(webContents) { return [...this.all].find((w) => w.strip.webContents === webContents) || null; }
@@ -47,6 +51,9 @@ class Desk {
     for (const w of this.all) if (w.deployment?.id === deploymentId || w.kind === 'bar') w.update();
   }
 }
+
+// A view whose page is still there: Electron leaves a view without its webContents once the page has ended.
+const alive = (v) => !!v && !!v.webContents && !v.webContents.isDestroyed();
 
 class DeskWindow {
   constructor(desk, kind, deployment, target, { bounds, pinned }) {
@@ -69,7 +76,7 @@ class DeskWindow {
       this.win.on('move', () => { clearTimeout(timer); timer = setTimeout(() => this.snapNow(), 200); });
     }
     this.win.on('closed', () => {
-      for (const v of [this.view, this.strip]) if (v && !v.webContents.isDestroyed()) v.webContents.close();
+      for (const v of [this.view, this.strip]) if (alive(v)) v.webContents.close();
       desk.all.delete(this);
       desk.hooks.onClosed(this);
     });
@@ -77,13 +84,18 @@ class DeskWindow {
 
   // The deployment view: replaced when the bar switches deployment.
   attach(deployment, target) {
-    if (this.view) { this.win.contentView.removeChildView(this.view); this.view.webContents.close(); }
+    const old = this.view;
+    this.view = null;
+    if (old) { this.win.contentView.removeChildView(old); if (alive(old)) old.webContents.close(); }
     this.deployment = deployment;
     this.view = new WebContentsView({ webPreferences: pagePrefs(this.desk.hooks.partitionFor(deployment)) });
     this.win.contentView.addChildView(this.view);
     this.unfit();
     this.guard(this.view.webContents);
     this.attempted = new URL(target || '/', deployment.address).href;
+    // The level a full page was entered at, which a desktop layout keeps with its path.
+    const level = new URL(this.attempted).searchParams.get('level');
+    this.level = ['admin', 'write', 'read'].includes(level) ? level : null;
     this.view.webContents.loadURL(this.attempted).catch(() => {});
     this.layout();
     this.update();
@@ -92,10 +104,19 @@ class DeskWindow {
   guard(wc) {
     const address = () => this.deployment.address;
     let started = null; // the URL the current main-frame navigation began at
+    let signingOut = false; // the page posted the dashboard's sign-out, and its answer is on the way
     wc.on('did-start-navigation', (details) => {
       if (!details.isMainFrame || details.isSameDocument) return;
       started = details.url;
-      if (!details.url.startsWith('chrome-error:')) this.attempted = details.url;
+      const u = new URL(details.url);
+      if (u.origin === address() && u.pathname === '/sign-out') signingOut = true;
+    });
+    // Signed out on any of the deployment's pages: the desktop closes its windows and shows sign-in (requirement 19).
+    wc.on('did-navigate', (_event, url) => {
+      if (!signingOut) return;
+      signingOut = false;
+      if (new URL(url).pathname === '/sign-out') return; // refused there: still signed in
+      setImmediate(() => this.desk.hooks.onSignedOut?.(this.deployment, this));
     });
     wc.on('will-frame-navigate', (event) => {
       const url = event.url;
@@ -103,7 +124,7 @@ class DeskWindow {
       if (!onDeployment(address(), url)) { event.preventDefault(); this.desk.hooks.openOutside(url); return; }
       if (event.isMainFrame && this.kind === 'bar' && areaInstance(address(), url)) {
         event.preventDefault();
-        this.desk.hooks.openPlugin(this.deployment, pathOf(url));
+        this.desk.hooks.openPlugin(this.deployment, openedFromBar(address(), url));
       }
     });
     wc.on('will-redirect', (event) => {
@@ -119,10 +140,21 @@ class DeskWindow {
     });
     wc.setWindowOpenHandler(({ url }) => {
       if (!onDeployment(address(), url)) this.desk.hooks.openOutside(url);
-      else if (areaInstance(address(), url)) this.desk.hooks.openPlugin(this.deployment, pathOf(url));
+      else if (areaInstance(address(), url)) this.desk.hooks.openPlugin(this.deployment, this.kind === 'bar' ? openedFromBar(address(), url) : pathOf(url));
       else this.desk.hooks.openPage(this.deployment, url);
       return { action: 'deny' };
     });
+    // A page cannot quit or close its window: Electron ends a view whose page calls window.close(), so the window
+    // opens the page again in a new view (requirement 19's Quit is the desktop's own).
+    const view = this.view;
+    wc.on('destroyed', () => {
+      if (this.win.isDestroyed() || this.view !== view) return;
+      setImmediate(() => { if (!this.win.isDestroyed() && this.view === view) this.attach(this.deployment, this.attempted); });
+    });
+    // What the window last tried to show: the page it reached, or the one that failed to load. A navigation the
+    // desktop stopped (a link opened in a window of its own) is aborted, and leaves it as it was.
+    wc.on('did-navigate', (_event, url) => { if (!url.startsWith('chrome-error:')) this.attempted = url; });
+    wc.on('did-fail-load', (_event, code, _text, url, isMainFrame) => { if (isMainFrame && code !== -3 && url) this.attempted = url; });
     wc.on('did-navigate', () => this.update());
     wc.on('did-navigate-in-page', () => this.update());
     wc.on('page-title-updated', () => this.update());
@@ -130,16 +162,17 @@ class DeskWindow {
 
   // Load again what the window last tried to show: a reload of Chromium's error page would reload the error.
   retry() {
-    if (!this.view || this.view.webContents.isDestroyed()) return;
+    if (!alive(this.view)) return;
     this.view.webContents.loadURL(this.attempted || this.deployment.address).catch(() => {});
   }
 
   // The bar with no deployment open has no view, removed by the bar's own action.
   detach() {
     if (!this.view) return;
-    this.win.contentView.removeChildView(this.view);
-    this.view.webContents.close();
+    const old = this.view;
     this.view = null; this.deployment = null;
+    this.win.contentView.removeChildView(old);
+    if (alive(old)) old.webContents.close();
     this.layout();
   }
 
@@ -169,7 +202,7 @@ class DeskWindow {
     this.heightWithView = null;
   }
 
-  // Where the window is, at the height it has with a view: what a setup keeps, even while the bar is only its strip.
+  // Where the window is, at the height it has with a view: what a desktop layout keeps, even while the bar is only its strip.
   bounds() {
     const b = this.win.getBounds();
     return this.heightWithView == null ? b : { ...b, height: b.height - this.win.getContentBounds().height + this.heightWithView };
@@ -181,18 +214,19 @@ class DeskWindow {
     this.layout();
   }
 
-  // Where the window shows now: a path on the deployment's dashboard host, or null (a plugin host, or nothing).
+  // Where the window shows now, as a path on the deployment's dashboard host it opens again at: the path itself, or
+  // for a full page its way in at its path and level. Null for nothing, or a page between the two.
   currentPath() {
-    if (!this.view || this.view.webContents.isDestroyed()) return null;
+    if (!alive(this.view)) return null;
     const url = this.view.webContents.getURL();
     if (!url || !onDeployment(this.deployment.address, url)) return null;
     const u = new URL(url);
-    return u.origin === this.deployment.address ? `${u.pathname}${u.search}` : null;
+    return u.origin === this.deployment.address ? `${u.pathname}${u.search}` : fullPagePath(this.deployment.address, url, this.level);
   }
 
   info() {
-    const url = this.view && !this.view.webContents.isDestroyed() ? this.view.webContents.getURL() : '';
-    const instance = this.deployment ? areaInstance(this.deployment.address, url) : null;
+    const url = alive(this.view) ? this.view.webContents.getURL() : '';
+    const instance = this.deployment ? areaInstance(this.deployment.address, url) || pluginInstance(this.deployment.address, url) : null;
     return {
       kind: this.kind, pinned: this.win.isAlwaysOnTop(),
       deployment: this.deployment ? { id: this.deployment.id, name: this.deployment.name, colour: this.deployment.colour, address: this.deployment.address } : null,

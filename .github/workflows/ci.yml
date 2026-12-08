@@ -5,9 +5,9 @@
 #   minimum width;
 # - desktop-stand-in: the Playwright-driven run of the desktop against stand-in deployments (fast);
 # - desktop-deployment: the same run against a real deployment, from the released CLI and chart on k3d;
-# - desktop-workspace-desk: a real deployment with the Workspace and the desk, each opened at View in its own
-#   window from the bar: frames, one sign-in, each person's accounts, the fit, docking, setups, and what each
-#   says with no data plugin;
+# - desktop-workspace-desk: a real deployment with the Workspace and the desk, each opened at View from the bar
+#   in its own window on its full page: one sign-in, each person's accounts, the fit, docking, desktop layouts,
+#   and what each says with no data plugin;
 # - desktop-firm-sign-in: a real deployment whose people sign in through a firm's own OpenID Connect provider, a
 #   throwaway Keycloak: the desktop says to use the browser, and the browser signs in there;
 # - package: unsigned builds for Linux (AppImage), Windows and macOS (both architectures), as an unsigned preview

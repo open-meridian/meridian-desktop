@@ -1,17 +1,19 @@
 'use strict';
-// Meridian Desktop's main process: the app:// pages, the windows, the partitions, setups and updates.
+// Meridian Desktop's main process: the app:// pages, the windows, the partitions, desktop layouts, the global
+// shortcut and updates.
 // spec/the-desktop-shows-the-same-pages (meridian-design), L1 of its decision 8.
 const fs = require('node:fs');
 const path = require('node:path');
-const { app, protocol, ipcMain, shell, dialog } = require('electron');
+const { app, protocol, ipcMain, shell, dialog, globalShortcut } = require('electron');
 const { Store } = require('./store');
 const { Desk } = require('./windows');
-const { Setups } = require('./setups');
+const { Layouts } = require('./layouts');
+const { Shortcut } = require('./shortcut');
 const partitions = require('./partitions');
 const updates = require('./updates');
 const build = require('./build');
 const pkg = require('../../package.json');
-const { mayOpenOutside, isKeptPath } = require('./origins');
+const { mayOpenOutside, signInCheckPath } = require('./origins');
 
 const profile = app.commandLine.getSwitchValue('user-data-dir');
 if (profile) app.setPath('userData', path.resolve(profile));
@@ -27,7 +29,7 @@ const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '
 
 function log(line) { process.stdout.write(`${line}\n`); }
 
-let store, desk, setups;
+let store, desk, layouts, shortcut;
 const held = new Map(); // deployment id -> certificate verifications waiting on the person
 
 // The person's answer to every held verification of a deployment: yes only for the certificate they accepted.
@@ -64,14 +66,14 @@ function openOutside(url) { if (mayOpenOutside(url)) shell.openExternal(url); }
 function openPlugin(deployment, target, opts) { return desk.open('plugin', deployment, target, opts); }
 function openPage(deployment, target, opts) { return desk.open('dashboard', deployment, target, opts); }
 function openWindow(deployment, target, opts) {
-  return /^\/plugins\/[^/?]+\/?(\?|$)/.test(target) ? openPlugin(deployment, target, opts) : openPage(deployment, target, opts);
+  return /^\/plugins\/[^/?]+(\/enter)?\/?(\?|$)/.test(target) ? openPlugin(deployment, target, opts) : openPage(deployment, target, opts);
 }
 
 // Whether the person has a session on the deployment: the dashboard sends somebody without one to /sign-in.
 async function signedIn(deployment, target) {
   try {
     const ses = partitions.forDeployment(deployment, hardeningHooks());
-    const res = await ses.fetch(new URL(isKeptPath(target) ? target : '/', deployment.address).href, { redirect: 'manual' });
+    const res = await ses.fetch(new URL(signInCheckPath(target), deployment.address).href, { redirect: 'manual' });
     // Followed or not, a redirect from a page that needs a session is the way to sign-in.
     const redirected = res.type === 'opaqueredirect' || (res.status >= 300 && res.status < 400);
     const landed = res.url ? new URL(res.url).pathname : '';
@@ -99,6 +101,47 @@ function onWindowUpdate(win) {
   }
 }
 
+// Signed out on one of a deployment's pages (requirement 19): the desktop offers to save the desktop layout, closes
+// that deployment's windows, and shows sign-in in the bar, the one sign-in window.
+const signingOut = new Set();
+async function onSignedOut(deployment) {
+  if (!deployment || signingOut.has(deployment.id)) return;
+  signingOut.add(deployment.id);
+  try {
+    const theirs = [...desk.all].filter((w) => w.kind !== 'bar' && w.deployment?.id === deployment.id);
+    if (theirs.some((w) => !w.win.isDestroyed() && w.currentPath())) {
+      const name = layouts.current || `Before signing out, ${stamp(new Date())}`;
+      const { response } = await dialog.showMessageBox({
+        type: 'question', buttons: ['Save', 'Don\'t save'], defaultId: 0, cancelId: 1,
+        message: `Save the desktop layout before ${deployment.name}'s windows close?`,
+        detail: `The windows open now are saved as "${name}".`,
+      });
+      if (response === 0) layouts.save(name);
+    }
+    for (const w of theirs) if (!w.win.isDestroyed()) w.win.close();
+    const bar = desk.bar();
+    if (bar && store.deployment(deployment.id)) { store.setActive(deployment.id); bar.attach(store.deployment(deployment.id), '/sign-in'); }
+  } finally { signingOut.delete(deployment.id); }
+}
+function stamp(d) {
+  const two = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}`;
+}
+
+// The bar brought forward, by the global shortcut or a second launch. Until the dashboard's bar page gives it a search
+// box, the shortcut focuses the bar itself.
+function bringBarForward() {
+  const bar = desk?.bar();
+  if (!bar || bar.win.isDestroyed()) return;
+  if (bar.win.isMinimized()) bar.win.restore();
+  bar.win.show();
+  bar.win.focus();
+  if (!bar.strip.webContents.isDestroyed()) bar.strip.webContents.focus();
+}
+
+// Quit, labelled as the operating system labels it (requirement 19).
+const QUIT = process.platform === 'win32' ? 'Exit' : 'Quit';
+
 // The strips' requests. Only a strip's own top frame, loaded from app://desk/, is answered.
 function stripOf(event) {
   const frame = event.senderFrame;
@@ -109,8 +152,8 @@ function stripOf(event) {
 function barState() {
   return {
     deployments: store.deployments().map(({ id, name, colour, address }) => ({ id, name, colour, address })),
-    active: store.data.active, setups: setups.names(), defaultSetup: store.data.defaultSetup,
-    launchAtStart: store.data.launchDefaultAtStart === true,
+    active: store.data.active, layouts: layouts.names(), launchLayout: store.data.launchLayout,
+    shortcut: shortcut.state, quit: QUIT,
   };
 }
 
@@ -133,6 +176,7 @@ const ACTIONS = {
   dismissNotice: (w) => { if (!w.deployment) return; answerHeld(w.deployment.id, null); desk.setNotice(w.deployment.id, null); },
 };
 const BAR_ACTIONS = {
+  quit: () => { app.quit(); },
   addDeployment: (w, form) => {
     const added = store.addDeployment(form || {});
     store.setActive(added.id);
@@ -147,20 +191,28 @@ const BAR_ACTIONS = {
     return barState();
   },
   selectDeployment: (w, id) => { const d = store.deployment(id); if (d) { store.setActive(id); w.attach(d, '/'); } return barState(); },
-  saveSetup: (w, name) => { setups.save(name); return barState(); },
-  launchSetup: async (w, name) => { await setups.launch(name); return barState(); },
-  removeSetup: (w, name) => { setups.remove(name); return barState(); },
-  setDefault: (w, name) => { setups.setDefault(name || null); return barState(); },
-  launchAtStart: (w, on) => { store.data.launchDefaultAtStart = on === true; store.save(); return barState(); },
-  exportSetup: async (w, name) => { await setups.exportTo(name); return barState(); },
-  importSetup: async () => { await setups.importFrom(); return barState(); },
+  saveLayout: (w, name) => { layouts.save(name); return barState(); },
+  openLayout: async (w, name) => { await layouts.open(String(name)); return barState(); },
+  renameLayout: (w, names) => { layouts.rename(String(names?.from), names?.to); return barState(); },
+  removeLayout: async (w, name) => { await layouts.remove(String(name)); return barState(); },
+  markForLaunch: (w, name) => { layouts.markForLaunch(typeof name === 'string' && name ? name : null); return barState(); },
+  exportLayout: async (w, name) => { await layouts.exportTo(String(name)); return barState(); },
+  importLayout: async () => { await layouts.importFrom(); return barState(); },
+  setShortcut: (w, accelerator) => {
+    const chosen = typeof accelerator === 'string' && accelerator.length <= 64 ? accelerator : null;
+    store.data.shortcut = chosen;
+    store.save();
+    shortcut.set(chosen);
+    desk.bar()?.update(); // the bar says what is set now, or why not, however the change came
+    return barState();
+  },
 };
 
 function wireIpc() {
   ipcMain.handle('desk:info', (event) => {
     const w = stripOf(event);
     if (!w) return null;
-    return { ...w.info(), bar: w.kind === 'bar' ? barState() : null, version: app.getVersion(), build: build.label(pkg) };
+    return { ...w.info(), bar: w.kind === 'bar' ? barState() : null, version: app.getVersion(), build: build.label(pkg), platform: process.platform };
   });
   ipcMain.handle('desk:act', async (event, action, arg) => {
     const w = stripOf(event);
@@ -193,19 +245,24 @@ app.on('web-contents-created', (_event, wc) => {
 app.whenReady().then(() => {
   app.setAboutPanelOptions(build.about(pkg));
   store = new Store(app.getPath('userData'));
-  desk = new Desk({ partitionFor, openOutside, openPlugin, openPage, notify: onWindowUpdate, onClosed: (w) => { if (w.kind === 'bar') app.quit(); } });
-  setups = new Setups({ store, desk, openWindow, signedIn, openSignIn });
+  desk = new Desk({ partitionFor, openOutside, openPlugin, openPage, notify: onWindowUpdate, onSignedOut, onClosed: (w) => { if (w.kind === 'bar') app.quit(); } });
+  layouts = new Layouts({ store, desk, openWindow, signedIn, openSignIn });
+  shortcut = new Shortcut(globalShortcut, bringBarForward);
+  shortcut.set(store.data.shortcut);
+  if (shortcut.state.refused) log(shortcut.state.refused);
   servePages();
   wireIpc();
   const active = store.deployment(store.data.active);
   const bar = desk.open('bar', active, '/', { bounds: store.data.last?.bar?.bounds });
-  if (store.data.launchDefaultAtStart && store.data.defaultSetup) setups.launch(store.data.defaultSetup).catch((f) => log(f.message));
+  // The desktop layout marked to open at launch opens with the bar, once its deployments are signed in.
+  if (store.data.launchLayout) layouts.open(store.data.launchLayout).catch((f) => log(f.message));
   updates.start(log);
   if (process.env.MERIDIAN_DESKTOP_TEST === '1' && !app.isPackaged) {
-    globalThis.desktop = { store, desk, setups, partitions, bar, openPlugin, openWindow, signedIn };
+    globalThis.desktop = { store, desk, layouts, shortcut, partitions, bar, openPlugin, openWindow, signedIn };
   }
 });
 
-app.on('before-quit', () => { if (setups) setups.keepLast(); });
+app.on('before-quit', () => { if (layouts) layouts.keepLast(); });
+app.on('will-quit', () => globalShortcut.unregisterAll());
 app.on('window-all-closed', () => app.quit());
-app.on('second-instance', () => { const bar = desk?.bar(); if (bar) { if (bar.win.isMinimized()) bar.win.restore(); bar.win.focus(); } });
+app.on('second-instance', bringBarForward);

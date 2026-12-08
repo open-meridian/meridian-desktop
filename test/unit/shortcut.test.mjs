@@ -7,13 +7,13 @@ const require = createRequire(import.meta.url);
 const { acceleratorOf } = require('../../src/renderer/keys.js');
 const { Shortcut, DEFAULT } = shortcutModule;
 
-// Electron's globalShortcut, as the operating system answers it: `refuses` lists what it will not grant.
+// Electron's globalShortcut, as the operating system answers it: `refuses` lists what it will not grant. Electron 45
+// grants an accelerator it cannot read (Nope+Q) as it would a real one, so the stand-in does too.
 function os(refuses = []) {
   const held = new Map();
   return {
     held,
     register(accelerator, callback) {
-      if (!/^(CommandOrControl|Control|Alt|Shift|Super|F\d+)/.test(accelerator)) throw new Error(`conversion failure: ${accelerator}`);
       if (refuses.includes(accelerator)) return false;
       held.set(accelerator, callback); return true;
     },
@@ -40,8 +40,9 @@ test('a shortcut the operating system refuses, or one that is no shortcut, is re
   const refused = s.set('Control+Alt+K');
   assert.equal(refused.accelerator, 'Control+Alt+K');
   assert.match(refused.refused, /could not have Control\+Alt\+K/);
-  const nonsense = s.set('Nope+Q');
-  assert.match(nonsense.refused, /could not have Nope\+Q/);
+  for (const nonsense of ['Nope+Q', 'Q', 'Control+Alt', 'Control+Alt+Nope', '']) {
+    assert.match(s.set(nonsense).refused, /could not have/, `${nonsense} is no shortcut`);
+  }
   assert.equal(g.held.size, 0);
 });
 

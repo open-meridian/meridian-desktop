@@ -1,8 +1,11 @@
 'use strict';
 // The person's own records on this machine (the-workspace ruling 10): the deployments they added, with a name,
-// a colour and pinned certificate fingerprints, and their setups. One JSON file in the application-data
-// folder, readable by its owner alone, written whole and renamed into place. It holds no credential: sessions
-// are each deployment's partition's cookies.
+// a colour and pinned certificate fingerprints, their desktop layouts, the one that opens at launch, and the
+// global shortcut. One JSON file in the application-data folder, readable by its owner alone, written whole and
+// renamed into place. It holds no credential: sessions are each deployment's partition's cookies.
+//
+// Version 2 (2026-12-08) renames 0.1's setups to desktop layouts. A version 1 file is read and migrated, and kept
+// beside as desktop.v1.json the first time the store is written.
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
@@ -10,21 +13,37 @@ const { canonicalAddress } = require('./origins');
 
 const COLOURS = ['#2f6fde', '#1f9d6b', '#c2410c', '#9333ea', '#be123c', '#0e7490'];
 
-function empty() { return { version: 1, deployments: [], active: null, setups: {}, defaultSetup: null, last: null }; }
+function empty() { return { version: 2, deployments: [], active: null, layouts: {}, launchLayout: null, last: null }; }
+
+// 0.1's store: its setups are desktop layouts, and the default setup, if it launched at start, opens at launch.
+function fromVersion1(read) {
+  const { setups, defaultSetup, launchDefaultAtStart, version, ...rest } = read;
+  const layouts = setups && typeof setups === 'object' ? setups : {};
+  const launchLayout = launchDefaultAtStart === true && typeof defaultSetup === 'string' && layouts[defaultSetup] ? defaultSetup : null;
+  return { ...empty(), ...rest, layouts, launchLayout };
+}
 
 class Store {
   constructor(dir) {
     this.file = path.join(dir, 'desktop.json');
     this.data = empty();
     try {
-      const read = JSON.parse(fs.readFileSync(this.file, 'utf8'));
-      if (read && read.version === 1) this.data = { ...empty(), ...read };
+      const text = fs.readFileSync(this.file, 'utf8');
+      const read = JSON.parse(text);
+      if (read && read.version === 2) this.data = { ...empty(), ...read };
+      else if (read && read.version === 1) { this.data = fromVersion1(read); this.version1 = text; }
+      else if (read) this.unreadable = true; // a version this build does not know: kept aside, never overwritten
     } catch (failed) {
       if (failed.code !== 'ENOENT') this.unreadable = true; // kept aside, never overwritten silently
     }
   }
 
   save() {
+    if (this.version1 !== undefined) {
+      const kept = path.join(path.dirname(this.file), 'desktop.v1.json');
+      if (!fs.existsSync(kept)) fs.writeFileSync(kept, this.version1, { mode: 0o600 });
+      delete this.version1;
+    }
     if (this.unreadable) {
       fs.renameSync(this.file, `${this.file}.unreadable-${Date.now()}`);
       this.unreadable = false;
