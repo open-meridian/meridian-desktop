@@ -30,8 +30,10 @@ body > .row:first-child { position: sticky; top: 0; z-index: 1; background: var(
 .controls { display: flex; gap: 2px; flex: none; }
 button, select, input { font: inherit; color: inherit; -webkit-app-region: no-drag; }
 button { background: transparent; border: 1px solid transparent; border-radius: 4px; padding: 3px 7px; cursor: pointer; }
-button:hover, button:focus-visible { background: var(--card); border-color: var(--line); }
+button:hover:enabled, button:focus-visible { background: var(--card); border-color: var(--line); }
 button.primary { background: var(--primary); color: var(--primary-ink); }
+/* A control turned off looks it: dimmed, the plain cursor, nothing under the pointer. */
+button:disabled, select:disabled, input:disabled { opacity: 0.45; cursor: default; }
 button[aria-pressed="true"] { border-color: var(--accent); }
 select, input { background: var(--card); border: 1px solid var(--line); border-radius: 4px; padding: 3px 6px; min-width: 0; max-width: 100%; }
 select { flex: 1 1 120px; }

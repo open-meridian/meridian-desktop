@@ -4,6 +4,9 @@ All notable changes to Meridian Desktop are recorded here, in the [Keep a Change
 
 ## [Unreleased]
 
+### Fixed
+- A button on the bar that is turned off, such as Open with no desktop layout saved, now looks turned off. ([#11](https://github.com/open-meridian/meridian-desktop/pull/11))
+
 ## [0.1.2] - 2026-12-08
 
 ### Added

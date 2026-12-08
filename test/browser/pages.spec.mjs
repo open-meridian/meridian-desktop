@@ -133,3 +133,45 @@ for (const [name, state] of Object.entries({ ...STATES, ...OPENED })) {
     await page.screenshot({ path: path.join(SHOTS, `${name}-minimum.png`) });
   });
 }
+
+// A control the bar turns off looks turned off: dimmed, with the plain cursor, and unchanged under the pointer. With
+// no desktop layout saved, that is every control that needs one; with no deployment, removing one.
+const OFF = {
+  'bar-empty': ['open', 'save', 'rename-open', 'remove-layout', 'atlaunch', 'export', 'remove'],
+  'bar': [],
+};
+for (const [name, off] of Object.entries(OFF)) {
+  test(`${name}: a control that is turned off looks turned off, and the rest look live`, async ({ page }) => {
+    const state = STATES[name];
+    await page.setViewportSize({ width: 420, height: 420 });
+    await page.addInitScript((info) => {
+      window.desk = { info: async () => info, act: async () => ({ done: null }), onUpdate: () => {} };
+    }, state.info);
+    await page.route('http://desk.test/**', (route) => {
+      const file = path.join(PAGES, new URL(route.request().url()).pathname);
+      route.fulfill({ body: fs.readFileSync(file), contentType: file.endsWith('.css') ? 'text/css' : file.endsWith('.js') ? 'text/javascript' : 'text/html' });
+    });
+    await page.goto(`http://desk.test/${state.page}`);
+    await page.waitForFunction(() => document.body.scrollHeight > 0);
+    await page.waitForTimeout(100);
+    const look = (id) => page.evaluate((i) => {
+      const s = getComputedStyle(document.getElementById(i));
+      return { opacity: Number(s.opacity), cursor: s.cursor, background: s.backgroundColor, border: s.borderTopColor };
+    }, id);
+    const disabled = await page.evaluate(() => [...document.querySelectorAll('button:disabled, select:disabled, input:disabled')].map((c) => c.id).sort());
+    expect(disabled, 'the controls turned off').toEqual([...off].sort());
+    for (const id of off) {
+      const control = page.locator(`#${id}`);
+      if (!(await control.isVisible())) continue; // in a panel not open: styled by the same rule
+      const before = await look(id);
+      expect(before.opacity, `#${id} is dimmed`).toBeLessThan(0.7);
+      expect(before.cursor, `#${id} has the plain cursor`).toBe('default');
+      await control.hover({ force: true });
+      expect(await look(id), `#${id} does not change under the pointer`).toEqual(before);
+    }
+    const live = await page.evaluate(() => [...document.querySelectorAll('button:not(:disabled)')].filter((b) => b.getClientRects().length)
+      .map((b) => { const s = getComputedStyle(b); return { id: b.id || b.textContent.trim(), opacity: Number(s.opacity), cursor: s.cursor }; })
+      .filter((b) => b.opacity !== 1 || b.cursor !== 'pointer'));
+    expect(live, 'every live button is at full strength with the pointer').toEqual([]);
+  });
+}
