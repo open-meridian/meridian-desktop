@@ -8,6 +8,7 @@ const { app, protocol, ipcMain, shell, dialog, globalShortcut } = require('elect
 const { Store } = require('./store');
 const { Desk, BAR_PAGE } = require('./windows');
 const { Layouts } = require('./layouts');
+const { SessionEnd } = require('./session-end');
 const { Shortcut } = require('./shortcut');
 const { refusal } = require('../renderer/keys');
 const partitions = require('./partitions');
@@ -30,7 +31,7 @@ const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '
 
 function log(line) { process.stdout.write(`${line}\n`); }
 
-let store, desk, layouts, shortcut;
+let store, desk, layouts, shortcut, sessionEnd;
 const held = new Map(); // deployment id -> certificate verifications waiting on the person
 
 // The person's answer to every held verification of a deployment: yes only for the certificate they accepted.
@@ -55,6 +56,8 @@ function hardeningHooks() {
       store.allowNotifications(deployment.id, origin, response === 0);
       return response === 0;
     },
+    // A request of a page, redirected or answered, that may say the deployment's session has ended.
+    onAnswer: (deployment, details) => sessionEnd?.answered(deployment, details),
   };
 }
 
@@ -87,9 +90,11 @@ async function signedIn(deployment, target) {
   }
 }
 
+// The deployment's sign-in, in one small window that closes once the person has signed in, and then `then`.
 function openSignIn(deployment, then) {
   const win = openPage(deployment, '/sign-in', { bounds: { width: 520, height: 640 } });
   win.afterSignIn = then;
+  return win;
 }
 
 function onWindowUpdate(win) {
@@ -105,6 +110,8 @@ function onWindowUpdate(win) {
 // Signed out on one of a deployment's pages (requirement 19): the desktop offers to save the desktop layout, closes
 // that deployment's windows, and shows sign-in in the bar, the one sign-in window.
 const signingOut = new Set();
+// A sign-out of the deployment on its way: posted from one of its pages, or the desktop closing its windows for it.
+const signingOutOf = (id) => signingOut.has(id) || [...desk.all].some((w) => w.deployment?.id === id && w.signingOut);
 async function onSignedOut(deployment) {
   if (!deployment || signingOut.has(deployment.id)) return;
   signingOut.add(deployment.id);
@@ -246,8 +253,12 @@ app.on('web-contents-created', (_event, wc) => {
 app.whenReady().then(() => {
   app.setAboutPanelOptions(build.about(pkg));
   store = new Store(app.getPath('userData'));
-  desk = new Desk({ partitionFor, openOutside, openPlugin, openPage, notify: onWindowUpdate, onSignedOut, onClosed: (w) => { if (w.kind === 'bar') app.quit(); } });
+  desk = new Desk({
+    partitionFor, openOutside, openPlugin, openPage, notify: onWindowUpdate, onSignedOut,
+    metSessionEnd: (w) => sessionEnd.met(w, true), onClosed: (w) => { if (w.kind === 'bar') app.quit(); },
+  });
   layouts = new Layouts({ store, desk, openWindow, signedIn, openSignIn });
+  sessionEnd = new SessionEnd({ desk, layouts, signedIn, openSignIn, signingOut: signingOutOf });
   shortcut = new Shortcut(globalShortcut, bringBarForward);
   shortcut.set(store.data.shortcut);
   if (shortcut.state.refused) log(refusal(shortcut.state.accelerator, process.platform));
@@ -259,7 +270,7 @@ app.whenReady().then(() => {
   if (store.data.launchLayout) layouts.open(store.data.launchLayout).catch((f) => log(f.message));
   updates.start(log);
   if (process.env.MERIDIAN_DESKTOP_TEST === '1' && !app.isPackaged) {
-    globalThis.desktop = { store, desk, layouts, shortcut, partitions, bar, openPlugin, openWindow, signedIn };
+    globalThis.desktop = { store, desk, layouts, shortcut, partitions, bar, openPlugin, openWindow, signedIn, sessionEnd };
   }
 });
 

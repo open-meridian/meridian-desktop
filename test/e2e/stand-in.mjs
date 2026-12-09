@@ -3,12 +3,16 @@
 // host. It is used where CI's real deployment cannot be: a second deployment, a certificate that changes, and an
 // OIDC deployment. Its markup copies the dashboard's classes the run reads (meridian-core crates/dashboard, and the
 // bar page's crates/dashboard-pages/src/web/bar.rs). With `bar: false` it is a dashboard from before the bar page.
+// `others` are more people who may sign in; `endSessions()` ends every session, as twelve hours do, and the plugins'
+// hosts then answer as the plugin host does once its session has ended (meridian-core dashboard-admin plugins.rs,
+// `again`).
 import http from 'node:http';
 import https from 'node:https';
 import crypto from 'node:crypto';
 
-export function standIn({ name, instances = ['alpha', 'beta'], person = { name: 'pat', password: 'stand-in-only' }, oidc = false, tls = null, bar = true }) {
+export function standIn({ name, instances = ['alpha', 'beta'], person = { name: 'pat', password: 'stand-in-only' }, others = [], oidc = false, tls = null, bar = true }) {
   const sessions = new Set();
+  let ended = false; // the plugins' hosts' sessions ended with the dashboard's, until somebody signs in again
   const cookieName = tls ? '__Host-meridian_session' : 'meridian_session';
   const page = (title, body, extra = {}) => ({ status: 200, headers: { 'content-type': 'text/html; charset=utf-8', ...extra }, body: `<!doctype html><title>${title}</title>${body}` });
   const go = (to, extra = {}) => ({ status: 303, headers: { location: to, ...extra }, body: '' });
@@ -51,7 +55,8 @@ export function standIn({ name, instances = ['alpha', 'beta'], person = { name: 
     }
     if (url.pathname === '/sign-in' && req.method === 'POST') {
       const form = new URLSearchParams(body);
-      if (form.get('name') !== person.name || form.get('password') !== person.password) return page('Sign in', '<p class="refused">That name and password do not match.</p>');
+      if (![person, ...others].some((p) => form.get('name') === p.name && form.get('password') === p.password)) return page('Sign in', '<p class="refused">That name and password do not match.</p>');
+      ended = false;
       const key = crypto.randomBytes(16).toString('hex');
       sessions.add(key);
       return go('/', { 'set-cookie': `${cookieName}=${key}; Path=/; Max-Age=43200; HttpOnly; SameSite=Lax${tls ? '; Secure' : ''}` });
@@ -91,6 +96,14 @@ export function standIn({ name, instances = ['alpha', 'beta'], person = { name: 
   }
 
   function plugin(req, instance) {
+    if (ended) {
+      // A page goes back through the dashboard: in a window of its own to the area, anything else to the way in.
+      if (req.method !== 'GET' && req.method !== 'HEAD') return { status: 401, headers: { 'content-type': 'text/plain' }, body: 'Signed out' };
+      const dashboard = `${tls ? 'https' : 'http'}://${req.headers.host.replace(/^[^.]+\.plugins\./, '')}`;
+      const path = new URL(req.url, 'http://x').pathname;
+      const asked = path === '/' ? '' : `?path=${encodeURIComponent(path)}`;
+      return go(`${dashboard}/plugins/${instance}${req.headers['sec-fetch-dest'] === 'document' ? '' : '/enter'}${asked}`);
+    }
     return page(instance, `<h1>The ${instance} plugin's page</h1><p id="at">${new URL(req.url, 'http://x').pathname}</p><a id="out" href="https://example.org/">example.org</a>`,
       { 'content-security-policy': `frame-ancestors ${tls ? 'https' : 'http'}://${req.headers.host.replace(/^[^.]+\.plugins\./, '')}` });
   }
@@ -110,6 +123,10 @@ export function standIn({ name, instances = ['alpha', 'beta'], person = { name: 
   const server = tls ? https.createServer({ key: tls.key, cert: tls.cert }, handler) : http.createServer(handler);
   return new Promise((resolve) => server.listen(0, '127.0.0.1', () => {
     const { port } = server.address();
-    resolve({ server, port, address: `${tls ? 'https' : 'http'}://${name}.localhost:${port}`, person, instances, close: () => new Promise((r) => { server.closeAllConnections(); server.close(r); }) });
+    resolve({
+      server, port, address: `${tls ? 'https' : 'http'}://${name}.localhost:${port}`, person, others, instances,
+      endSessions: () => { sessions.clear(); ended = true; },
+      close: () => new Promise((r) => { server.closeAllConnections(); server.close(r); }),
+    });
   }));
 }

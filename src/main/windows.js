@@ -16,6 +16,8 @@ const {
 } = require('./origins');
 const { snap, centredIn } = require('./snap');
 
+// The dashboard's sign-in and sign-out, as a window's path.
+const SIGNING = /^\/sign-(in|out)(\?|$)/;
 const PRELOAD = path.join(__dirname, '..', 'preload', 'strip.js');
 const STRIP = { bar: 84, plugin: 36, dashboard: 36 };
 const MIN = { minWidth: 320, minHeight: 200 };
@@ -37,7 +39,8 @@ function pagePrefs(partition) {
 
 class Desk {
   // hooks: partitionFor(deployment) -> partition name, hardened; openOutside(url); notify(); onClosed(win);
-  // onSignedOut(deployment, win), when a page of the deployment has signed the person out
+  // onSignedOut(deployment, win), when a page of the deployment has signed the person out; metSessionEnd(win), when a
+  // window's page has gone to the dashboard's sign-in (session-end.js)
   constructor(hooks) { this.hooks = hooks; this.all = new Set(); this.notices = new Map(); }
 
   byStrip(webContents) { return [...this.all].find((w) => w.strip.webContents === webContents) || null; }
@@ -120,19 +123,22 @@ class DeskWindow {
   guard(wc) {
     const address = () => this.deployment.address;
     let at = null; // where the current main-frame navigation is now: the URL it began at, or last redirected to
-    let signingOut = false; // the page posted the dashboard's sign-out, and its answer is on the way
+    this.signingOut = false; // the page posted the dashboard's sign-out, and its answer is on the way
+    // A page sent to the dashboard's sign-in has met the end of its session, unless it is signing out.
+    const toSignIn = (url) => { if (!this.signingOut && onDashboardAt(address(), url, '/sign-in')) this.desk.hooks.metSessionEnd?.(this); };
     wc.on('did-start-navigation', (details) => {
       if (!details.isMainFrame || details.isSameDocument) return;
       at = details.url;
       const u = new URL(details.url);
-      if (u.origin === address() && u.pathname === '/sign-out') signingOut = true;
+      if (u.origin === address() && u.pathname === '/sign-out') this.signingOut = true;
+      toSignIn(details.url);
     });
     // Signed out on any of the deployment's pages: the desktop closes its windows and shows sign-in (requirement 19).
+    // The window counts as signing out until the desktop has begun to, so no session's end is taken from it meanwhile.
     wc.on('did-navigate', (_event, url) => {
-      if (!signingOut) return;
-      signingOut = false;
-      if (new URL(url).pathname === '/sign-out') return; // refused there: still signed in
-      setImmediate(() => this.desk.hooks.onSignedOut?.(this.deployment, this));
+      if (!this.signingOut) return;
+      if (new URL(url).pathname === '/sign-out') { this.signingOut = false; return; } // refused there: still signed in
+      setImmediate(() => { this.signingOut = false; this.desk.hooks.onSignedOut?.(this.deployment, this); });
     });
     // The bar shows the bar page. A link followed there opens in a window of its own, except the bar page's own
     // search and pages, and Sign out.
@@ -149,7 +155,7 @@ class DeskWindow {
         this.desk.hooks.openPlugin(this.deployment, openedFromBar(address(), url), { near: this });
       }
     });
-    wc.on('did-redirect-navigation', (details) => { if (details.isMainFrame) at = details.url; });
+    wc.on('did-redirect-navigation', (details) => { if (details.isMainFrame) { at = details.url; toSignIn(details.url); } });
     wc.on('will-redirect', (event) => {
       // Sent to the dashboard's home, after signing in or out: the bar shows the bar page instead.
       if (event.isMainFrame && this.kind === 'bar' && !this.barMissing && onDashboardAt(address(), event.url, '/')) {
@@ -190,6 +196,10 @@ class DeskWindow {
     // What the window last tried to show: the page it reached, or the one that failed to load. A navigation the
     // desktop stopped (a link opened in a window of its own) is aborted, and leaves it as it was.
     wc.on('did-navigate', (_event, url) => { if (!url.startsWith('chrome-error:')) this.attempted = url; });
+    // The last path the window showed that is not the dashboard's sign-in or sign-out: what a desktop layout keeps.
+    const shown = () => { const p = this.currentPath(); if (p && !SIGNING.test(p)) this.lastShown = p; };
+    wc.on('did-navigate', shown);
+    wc.on('did-navigate-in-page', shown);
     wc.on('did-fail-load', (_event, code, _text, url, isMainFrame) => { if (isMainFrame && code !== -3 && url) this.attempted = url; });
     wc.on('did-navigate', () => this.update());
     wc.on('did-navigate-in-page', () => this.update());
@@ -282,6 +292,13 @@ class DeskWindow {
   // Where the window shows now, as a path on the deployment's dashboard host it opens again at: the path itself, or
   // for a full page its way in at its path and level. Null for nothing, or a page between the two.
   currentPath() { return alive(this.view) ? this.pathAt(this.view.webContents.getURL()) : null; }
+
+  // The path a desktop layout keeps of the window: the one it shows, or, sent to sign in when its session ended, the
+  // one it showed before.
+  keptPath() {
+    const p = this.currentPath();
+    return p && SIGNING.test(p) ? this.lastShown ?? null : p;
+  }
 
   // The path the window shows, or while its first page is still on its way, the one it was opened at: what opening a
   // desktop layout finds an open window by.
