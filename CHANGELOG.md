@@ -4,6 +4,8 @@ All notable changes to Meridian Desktop are recorded here, in the [Keep a Change
 
 ## [Unreleased]
 
+## [0.1.3] - 2026-12-08
+
 ### Changed
 - After sign-in the bar shows your deployment's widget catalogue; a plugin, its Dashboard link and Connected clients each open in a window of their own. A deployment without a widget catalogue shows its plugins home, as before. ([#12](https://github.com/open-meridian/meridian-desktop/pull/12))
 - A window opened from another window opens centred on that window's display, not the primary one. ([#12](https://github.com/open-meridian/meridian-desktop/pull/12))
