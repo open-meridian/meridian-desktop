@@ -4,8 +4,11 @@ All notable changes to Meridian Desktop are recorded here, in the [Keep a Change
 
 ## [Unreleased]
 
+### Changed
+- Opening a desktop layout keeps its windows that are already open, puts them back in place, and closes windows that are not in it. ([#14](https://github.com/open-meridian/meridian-desktop/pull/14))
+
 ### Fixed
-- Opening a desktop layout now keeps the windows it already shows, puts them back in place and closes the others. Opening it again no longer adds a second set of windows. ([#14](https://github.com/open-meridian/meridian-desktop/pull/14))
+- Opening a desktop layout again no longer adds a second set of windows. ([#14](https://github.com/open-meridian/meridian-desktop/pull/14))
 
 ## [0.1.3] - 2026-12-08
 
