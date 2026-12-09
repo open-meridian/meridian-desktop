@@ -174,7 +174,7 @@ class DeskWindow {
       else this.desk.hooks.openPage(this.deployment, url, { near: this });
       return { action: 'deny' };
     });
-    // A dashboard that has no bar page answers it 404: the bar shows the plugins home, as before there was one.
+    // INTERIM(v32): a dashboard with no bar page answers /bar with 404 and the bar shows its plugins home, with openedFromBar's rule for its links. Ends when the desktop reads the bar page's markup.
     wc.on('did-navigate', (_event, url, code) => {
       if (this.kind !== 'bar' || code !== 404 || !onDashboardAt(address(), url, BAR_PAGE)) return;
       this.barMissing = true;
