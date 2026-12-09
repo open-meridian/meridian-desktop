@@ -1,8 +1,8 @@
 'use strict';
 // A deployment's session ending, twelve hours after sign-in, after its idle time, or ended by an administrator: the
 // desktop closes that deployment's windows and shows its sign-in, once, instead of leaving pages on charts that have
-// stopped (the product owner, 2026-12-09, Q41). After sign-in, the same person gets those windows back where they were
-// (Q45, "assuming the same login"). The bar stays, and so does every other deployment's window. Signing out is
+// stopped. The windows are reopened after the next sign-in only when the desktop can tell it is the same person, and
+// today it cannot, so none is. The bar stays, and so does every other deployment's window. Signing out is
 // requirement 19's (main.js, onSignedOut), and a sign-out on the way is never taken for a session's end.
 //
 // How a window meets the end of its session:
@@ -10,9 +10,7 @@
 // - a request to a plugin's host is sent back through the dashboard, to the plugin's way in or its area, as the
 //   host answers once its session has ended; or a request is answered 401. The host gives either answer for other
 //   reasons too (a session on the host replaced by entering the plugin again, a plugin's own 401), so the desktop
-//   asks the dashboard whether the person is still signed in before it acts. The plugin host's 401 for a script's
-//   request after its session ends, carrying a fixed marker, is core's to ship (batch k1 item 1): once it does, a 401
-//   carrying that marker is an end by itself, with no need to ask.
+//   asks the dashboard whether the person is still signed in before it acts, whatever the 401 carries.
 // Many windows meeting it at once close once and show one sign-in.
 const { onDashboardAt, pluginInstance, enterInstance, areaInstance, BAR_PAGE } = require('./origins');
 

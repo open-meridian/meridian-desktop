@@ -637,7 +637,7 @@ test('signing out closes that deployment\'s windows, offers to save the desktop 
   } finally { await done(fresh); }
 });
 
-// A session that ends (the product owner, 2026-12-09, Q41 and Q45): deployment `ending`, whose sessions the run ends
+// A session that ends: deployment `ending`, whose sessions the run ends
 // as twelve hours do, beside deployment `other`, signed in throughout. Both are stand-ins, on every run.
 const SAM = { name: 'sam', password: 'stand-in-only-too' };
 let ending, other;
