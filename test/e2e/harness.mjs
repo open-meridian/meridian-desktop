@@ -41,6 +41,7 @@ export function windows(app) {
     id: w.win.id, kind: w.kind, deployment: w.deployment?.id ?? null, path: w.currentPath(), bounds: w.win.getBounds(),
     pinned: w.win.isAlwaysOnTop(), url: w.view?.webContents && !w.view.webContents.isDestroyed() ? w.view.webContents.getURL() : null,
     notice: w.deployment ? globalThis.desktop.desk.notices.get(w.deployment.id) ?? null : null,
+    signIn: !!w.afterSignIn,
   })));
 }
 

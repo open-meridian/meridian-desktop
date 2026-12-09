@@ -18,14 +18,15 @@ class Layouts {
   named(name) { return Object.hasOwn(this.store.data.layouts, name) ? this.store.data.layouts[name] : null; }
 
   // The windows open now, as a desktop layout: every window on a path it can be opened at again, and the bar's place.
+  // A window sent to sign in is kept at the path it showed before; a sign-in window is not kept.
   capture() {
-    const wins = [...this.desk.all].filter((w) => w.kind !== 'bar' && !w.win.isDestroyed() && w.currentPath());
+    const wins = [...this.desk.all].filter((w) => w.kind !== 'bar' && !w.win.isDestroyed() && w.keptPath());
     const bounds = wins.map((w) => w.win.getBounds());
     const snapGroup = groups(bounds);
     const bar = this.desk.bar();
     return {
       windows: wins.map((w, i) => ({
-        deployment: w.deployment.id, path: w.currentPath(), bounds: bounds[i],
+        deployment: w.deployment.id, path: w.keptPath(), bounds: bounds[i],
         display: screen.getDisplayMatching(bounds[i]).bounds, pinned: w.win.isAlwaysOnTop(), snapGroup: snapGroup[i],
       })),
       bar: bar ? { bounds: bar.bounds(), display: screen.getDisplayMatching(bar.win.getBounds()).bounds } : null,
@@ -40,8 +41,9 @@ class Layouts {
     return n;
   }
 
+  // The arrangement now, kept as "last"; what was kept, or null.
   keepLast() {
-    try { this.store.data.last = cleanLayout(this.capture(), (id) => !!this.store.deployment(id)); this.store.save(); } catch { /* nothing to keep */ }
+    try { this.store.data.last = cleanLayout(this.capture(), (id) => !!this.store.deployment(id)); this.store.save(); return this.store.data.last; } catch { return null; /* nothing to keep */ }
   }
 
   rename(from, to) {
@@ -90,8 +92,18 @@ class Layouts {
   async open(name) {
     const layout = name === 'last' ? this.store.data.last : this.named(name);
     if (!layout) throw new Error(`No desktop layout is called ${name}.`);
+    await this.put(layout.windows, { closeOthers: true });
+    if (layout.bar && this.desk.bar()) this.desk.bar().win.setBounds(placeOn(layout.bar, screen.getAllDisplays()));
+    if (name !== 'last') this.current = name;
+  }
+
+  // The windows a session's end closed, opened again as opening a desktop layout opens them, closing no other window
+  // (session-end.js).
+  reopen(windows) { return this.put(windows, { closeOthers: false }); }
+
+  async put(windows, { closeOthers }) {
     const byDeployment = new Map();
-    for (const w of layout.windows) {
+    for (const w of windows) {
       if (!this.store.deployment(w.deployment)) continue;
       if (!byDeployment.has(w.deployment)) byDeployment.set(w.deployment, []);
       byDeployment.get(w.deployment).push(w);
@@ -112,17 +124,15 @@ class Layouts {
         kept.update();
       }
     };
-    const closeOthers = () => { for (const w of others) if (!w.win.isDestroyed()) w.win.close(); };
+    const closeRest = () => { if (closeOthers) for (const w of others) if (!w.win.isDestroyed()) w.win.close(); };
     let signingIn = 0;
     for (const [id, wins] of byDeployment) {
       const deployment = this.store.deployment(id);
       if (ready.get(id)) { arrange(deployment, wins); continue; }
       signingIn += 1;
-      this.openSignIn(deployment, () => { arrange(deployment, wins); if (--signingIn === 0) closeOthers(); });
+      this.openSignIn(deployment, () => { arrange(deployment, wins); if (--signingIn === 0) closeRest(); });
     }
-    if (signingIn === 0) closeOthers();
-    if (layout.bar && this.desk.bar()) this.desk.bar().win.setBounds(placeOn(layout.bar, displays));
-    if (name !== 'last') this.current = name;
+    if (signingIn === 0) closeRest();
   }
 
   async exportTo(name, filePath) {

@@ -637,6 +637,185 @@ test('signing out closes that deployment\'s windows, offers to save the desktop 
   } finally { await done(fresh); }
 });
 
+// A session that ends (the product owner, 2026-12-09, Q41 and Q45): deployment `ending`, whose sessions the run ends
+// as twelve hours do, beside deployment `other`, signed in throughout. Both are stand-ins, on every run.
+const SAM = { name: 'sam', password: 'stand-in-only-too' };
+let ending, other;
+async function withEnding() {
+  ending = await standIn({ name: 'ending', others: [SAM] });
+  other = await standIn({ name: 'other' });
+  const fresh = profile();
+  app = await launch(fresh);
+  const bar = await strip(app);
+  for (const [s, name] of [[other, 'Other'], [ending, 'Ending']]) {
+    if (s === ending) await bar.click('button[data-open=add]');
+    await bar.fill('#add input[name=address]', s.address);
+    await bar.fill('#add input[name=name]', name);
+    await bar.click('#add button[type=submit]');
+    await signInInBar(await page(app, (u) => new URL(u).origin === s.address, `the bar's view of ${name}`), s.person);
+  }
+  const ids = await app.evaluate(() => Object.fromEntries(globalThis.desktop.store.deployments().map((d) => [d.address, d.id])));
+  return { fresh, bar, endingId: ids[ending.address], otherId: ids[other.address] };
+}
+async function doneEnding(fresh) { await done(fresh); for (const s of [ending, other]) await s?.close(); ending = other = null; }
+// A window opened on a deployment at `path`, placed and pinned; the window once its page has shown.
+async function openOn(s, path, opts = {}) {
+  const id = await app.evaluate((_e, { address, path, opts }) => {
+    const { store, openWindow } = globalThis.desktop;
+    return openWindow(store.deployments().find((d) => d.address === address), path, opts).win.id;
+  }, { address: s.address, path, opts });
+  return until(`a window at ${path}`, async () => (await windows(app)).find((w) => w.id === id && w.path && w.url && !new URL(w.url).pathname.startsWith('/sign-in')));
+}
+// Ending's three windows: two plugins' full pages and Connected clients, each placed, one pinned.
+async function threeOnEnding() {
+  const wins = [];
+  wins.push(await openOn(ending, `/plugins/${ending.instances[0]}/enter?level=write`, { bounds: { x: 120, y: 140, width: 640, height: 420 }, pinned: true }));
+  wins.push(await openOn(ending, `/plugins/${ending.instances[1]}/enter?level=write`, { bounds: { x: 220, y: 200, width: 600, height: 400 } }));
+  wins.push(await openOn(ending, '/delegations', { bounds: { x: 320, y: 260, width: 560, height: 380 } }));
+  return wins.map(({ path, bounds, pinned }) => ({ path, bounds, pinned }));
+}
+// Every window of Ending asks something of its deployment at once, as a page's own script does.
+const touchEnding = () => app.evaluate((_e, address) => Promise.all([...globalThis.desktop.desk.all]
+  .filter((w) => w.kind !== 'bar' && w.deployment?.address === address && w.view?.webContents && !w.view.webContents.isDestroyed())
+  .map((w) => w.view.webContents.executeJavaScript("fetch('/delegations', { cache: 'no-store' }).then(() => 0, () => 0)").catch(() => 0))), ending.address);
+const ofEnding = async (endingId) => (await windows(app)).filter((w) => w.kind !== 'bar' && w.deployment === endingId);
+// The sign-in window alone of Ending's windows: its page, once every other window of Ending has closed.
+async function signInOnly(endingId) {
+  await until('Ending\'s windows closed and one sign-in shown', async () => {
+    const now = await ofEnding(endingId);
+    return now.length === 1 && now[0].signIn && now[0].url && new URL(now[0].url).pathname === '/sign-in';
+  }, 30_000).catch(async (late) => { throw new Error(`${late.message}: ${JSON.stringify(await ofEnding(endingId))}`); });
+  return page(app, (u) => new URL(u).origin === ending.address && new URL(u).pathname === '/sign-in', 'Ending\'s sign-in');
+}
+// Who the desktop takes to be signed in on a deployment: core marks no subject yet, so the run says who, from `person`.
+const sayPerson = (person) => app.evaluate((_e, p) => {
+  globalThis.person = p;
+  const s = globalThis.desktop.sessionEnd;
+  if (s) s.personOf = () => globalThis.person ?? null;
+}, person);
+const held = () => app.evaluate(() => globalThis.desktop.sessionEnd?.held.size ?? null);
+const settled = () => new Promise((r) => setTimeout(r, 1500));
+
+test('a session that ends closes its deployment\'s windows and shows its sign-in once; another deployment\'s windows stay', async () => {
+  const { fresh, endingId } = await withEnding();
+  try {
+    const kept = await openOn(other, '/delegations');
+    const open = await threeOnEnding();
+    ending.endSessions();
+    await touchEnding();
+    await signInOnly(endingId);
+    await settled();
+    expect((await ofEnding(endingId)).length).toBe(1);
+    // The other deployment's window is the same window, where it was; the bar is there.
+    const now = await windows(app);
+    expect(now.find((w) => w.id === kept.id)?.path).toBe(kept.path);
+    expect(now.filter((w) => w.kind === 'bar').length).toBe(1);
+    // The arrangement is kept as the last desktop layout, every window at the path it showed.
+    const last = await app.evaluate(() => globalThis.desktop.store.data.last);
+    expect(last.windows.filter((w) => w.deployment === endingId).map((w) => w.path).sort()).toEqual(open.map((w) => w.path).sort());
+
+    // Another window of Ending meets the ended session while sign-in is open: it closes, and no second sign-in opens.
+    const late = await app.evaluate((_e, address) => {
+      const { store, openWindow } = globalThis.desktop;
+      return openWindow(store.deployments().find((d) => d.address === address), '/delegations').win.id;
+    }, ending.address);
+    await until('the late window closed', async () => !(await windows(app)).some((w) => w.id === late));
+    await settled();
+    const after = await ofEnding(endingId);
+    expect(after.length).toBe(1);
+    expect(after[0].signIn).toBe(true);
+    expect((await windows(app)).find((w) => w.id === kept.id)?.path).toBe(kept.path);
+  } finally { await doneEnding(fresh); }
+});
+
+test('a window meets its session\'s end however its page asks: a script sent back by the plugin\'s host, a 401, a page loaded again', async () => {
+  const { fresh, endingId } = await withEnding();
+  const one = async (what, ask) => {
+    const win = await openOn(ending, what === 'reload' ? '/delegations' : `/plugins/${ending.instances[0]}/enter?level=write`);
+    ending.endSessions();
+    await app.evaluate((_e, { id, ask }) => [...globalThis.desktop.desk.all].find((w) => w.win.id === id).view.webContents.executeJavaScript(ask).catch(() => 0), { id: win.id, ask });
+    await signIn(await signInOnly(endingId), ending.person);
+    await until('the sign-in window closed', async () => (await ofEnding(endingId)).length === 0);
+  };
+  try {
+    await one('script', "fetch('/data', { cache: 'no-store' }).then(() => 0, () => 0)");
+    await one('401', "fetch('/data', { method: 'POST', body: 'x' }).then(() => 0, () => 0)");
+    await one('reload', 'location.reload(); 0');
+  } finally { await doneEnding(fresh); }
+});
+
+test('after the same person signs in again, the windows open again where they were, once; another deployment\'s stay', async () => {
+  const { fresh, endingId } = await withEnding();
+  try {
+    const kept = await openOn(other, '/delegations');
+    const open = await threeOnEnding();
+    await sayPerson(ending.person.name);
+    ending.endSessions();
+    await touchEnding();
+    await signIn(await signInOnly(endingId), ending.person);
+    const back = await until('Ending\'s three windows back', async () => {
+      const now = await ofEnding(endingId);
+      return now.length === 3 && now.every((w) => w.path && !w.signIn) ? now : null;
+    }, 30_000).catch(async (late) => { throw new Error(`${late.message}: ${JSON.stringify(await ofEnding(endingId))}`); });
+    const byPath = (a, b) => a.path.localeCompare(b.path);
+    expect(back.map(({ path, bounds, pinned }) => ({ path, bounds, pinned })).sort(byPath)).toEqual([...open].sort(byPath));
+    await settled();
+    expect((await ofEnding(endingId)).length).toBe(3);
+    expect(await held()).toBe(0);
+    expect((await windows(app)).find((w) => w.id === kept.id)?.path).toBe(kept.path);
+  } finally { await doneEnding(fresh); }
+});
+
+test('a sign-in by somebody else, one cancelled, or one where the desktop cannot tell who signed in opens nothing again, and forgets the windows', async () => {
+  const { fresh, endingId } = await withEnding();
+  // Signed in again in the bar, as `person`: nothing of Ending opens.
+  const inTheBar = async (person) => {
+    await app.evaluate(() => globalThis.desktop.desk.bar().show('/bar'));
+    await signInInBar(await page(app, (u) => new URL(u).origin === ending.address && ['/sign-in', '/'].includes(new URL(u).pathname), 'Ending\'s sign-in in the bar'), person);
+    await settled();
+    expect(await ofEnding(endingId)).toEqual([]);
+  };
+  try {
+    // Who signed in can't be told (core marks no subject yet): the same person signs in, and nothing opens again.
+    await threeOnEnding();
+    ending.endSessions();
+    await touchEnding();
+    await signIn(await signInOnly(endingId), ending.person);
+    await until('the sign-in window closed', async () => (await ofEnding(endingId)).length === 0);
+    await settled();
+    expect(await ofEnding(endingId)).toEqual([]);
+    expect(await held()).toBe(0);
+
+    // Somebody else signs in: nothing opens again, and the windows are forgotten, so the first person's next sign-in
+    // opens nothing either.
+    await sayPerson(ending.person.name);
+    await threeOnEnding();
+    ending.endSessions();
+    await touchEnding();
+    const asked = await signInOnly(endingId);
+    await sayPerson(SAM.name);
+    await signIn(asked, SAM);
+    await until('the sign-in window closed', async () => (await ofEnding(endingId)).length === 0);
+    await settled();
+    expect(await ofEnding(endingId)).toEqual([]);
+    expect(await held()).toBe(0);
+    ending.endSessions();
+    await sayPerson(ending.person.name);
+    await inTheBar(ending.person);
+
+    // The sign-in closed without signing in: nothing opens again, then or at the next sign-in.
+    await threeOnEnding();
+    ending.endSessions();
+    await touchEnding();
+    await signInOnly(endingId);
+    await app.evaluate(() => [...globalThis.desktop.desk.all].find((w) => w.afterSignIn).win.close());
+    await until('the sign-in window closed', async () => (await ofEnding(endingId)).length === 0);
+    await settled();
+    expect(await held()).toBe(0);
+    await inTheBar(ending.person);
+  } finally { await doneEnding(fresh); }
+});
+
 test('the global shortcut brings the bar forward; one the operating system refuses is reported, never fatal', async () => {
   const fresh = profile();
   app = await launch(fresh);
