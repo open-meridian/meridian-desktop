@@ -497,6 +497,102 @@ test('a desktop layout saved on three displays opens on the displays there are, 
   } finally { await done(fresh); }
 });
 
+// Every window but the bar, as the main process knows it: which window, where, and pinned or not.
+const notBar = async () => (await windows(app)).filter((w) => w.kind !== 'bar').map(({ id, path, bounds, pinned }) => ({ id, path, bounds, pinned }))
+  .sort((a, b) => a.id - b.id);
+
+test('opening a desktop layout makes the screen match it: a window already there is kept and put back, the rest close', async () => {
+  const { fresh, bar } = await freshWithA();
+  try {
+    const [first] = await openFromBar(A.instances[0]);
+    await app.evaluate(() => globalThis.desktop.layouts.save('Match'));
+    const saved = await app.evaluate(() => globalThis.desktop.store.data.layouts.Match.windows);
+    expect(saved.length).toBe(1);
+    // The person moves and pins that window, and opens another.
+    await app.evaluate((_e, id) => {
+      const w = [...globalThis.desktop.desk.all].find((x) => x.win.id === id);
+      const b = w.win.getBounds();
+      w.win.setBounds({ ...b, x: b.x + 40, y: b.y + 30, width: b.width - 60 });
+      w.win.setAlwaysOnTop(true, 'floating');
+    }, first.id);
+    await openFromBar(A.instances[A.instances.length > 1 ? 1 : 0]);
+    expect((await notBar()).length).toBe(2);
+
+    await app.evaluate(() => globalThis.desktop.desk.bar().update());
+    await bar.selectOption('#layouts', 'Match');
+    await bar.click('#open');
+    const matched = await until('the screen as the layout has it', async () => {
+      const now = await notBar();
+      return now.length === 1 && now[0].id === first.id && now[0].pinned === false ? now : null;
+    }, 10_000).catch(async (late) => { throw new Error(`${late.message}: ${JSON.stringify(await notBar())}`); });
+    expect(matched).toEqual([{ id: first.id, path: saved[0].path, bounds: saved[0].bounds, pinned: false }]);
+
+    // Opened again, from the bar and twice at once: nothing changes.
+    await bar.click('#open');
+    await bar.click('#open');
+    await app.evaluate(() => Promise.all([globalThis.desktop.layouts.open('Match'), globalThis.desktop.layouts.open('Match')]));
+    await new Promise((r) => setTimeout(r, 1500));
+    expect(await notBar()).toEqual(matched);
+
+    // Its window closed, the layout opened twice at once opens it once, the second finding it still loading.
+    await app.evaluate((_e, id) => [...globalThis.desktop.desk.all].find((x) => x.win.id === id).win.close(), first.id);
+    await until('closed', async () => (await notBar()).length === 0);
+    await app.evaluate(() => {
+      const { desk } = globalThis.desktop;
+      const open = desk.open.bind(desk);
+      globalThis.windowsOpened = 0;
+      desk.open = (...args) => { globalThis.windowsOpened += 1; return open(...args); };
+    });
+    await app.evaluate(() => Promise.all([globalThis.desktop.layouts.open('Match'), globalThis.desktop.layouts.open('Match')]));
+    const reopened = await until('the window back', async () => {
+      const now = await notBar();
+      return now.length === 1 && now[0].path ? now : null;
+    });
+    await new Promise((r) => setTimeout(r, 1500));
+    expect(await notBar()).toEqual(reopened);
+    expect(await app.evaluate(() => globalThis.windowsOpened)).toBe(1);
+  } finally { await done(fresh); }
+});
+
+test('a desktop layout\'s sign-in left undone leaves the windows as they were; done, the windows not in the layout close', async () => {
+  const { fresh } = await freshWithA();
+  try {
+    const [first] = await openFromBar(A.instances[0]);
+    // The layout: that window, and a window on B, where the person is not signed in.
+    await app.evaluate((_e, { address, instance }) => {
+      const { store, layouts } = globalThis.desktop;
+      const b = store.addDeployment({ address, name: 'B' });
+      const layout = layouts.capture();
+      layout.windows.push({ deployment: b.id, path: `/plugins/${instance}?level=admin`, bounds: { x: 80, y: 90, width: 700, height: 500 }, display: null, pinned: false, snapGroup: null });
+      store.data.layouts.Both = layout;
+      store.save();
+    }, { address: B.address, instance: B.instances[0] });
+    const [, extra] = await openFromBar(A.instances[A.instances.length > 1 ? 1 : 0]);
+    const before = await notBar();
+    expect(before.map((w) => w.id)).toEqual([first.id, extra.id]);
+
+    // Sign-in to B is asked for, and the person closes it: every window stays as it was, and none opens.
+    const signInWindow = () => app.evaluate(() => [...globalThis.desktop.desk.all].find((w) => w.afterSignIn)?.win.id ?? null);
+    await app.evaluate(() => globalThis.desktop.layouts.open('Both'));
+    await until('the sign-in window', signInWindow);
+    await app.evaluate(() => [...globalThis.desktop.desk.all].find((w) => w.afterSignIn).win.close());
+    await until('the sign-in window closed', async () => !(await signInWindow()));
+    await new Promise((r) => setTimeout(r, 1000));
+    expect(await notBar()).toEqual(before);
+
+    // Opened again and signed in: the layout's windows, the one kept, and the window not in it closed.
+    await app.evaluate(() => globalThis.desktop.layouts.open('Both'));
+    const view = await page(app, (u) => new URL(u).origin === B.address && new URL(u).pathname === '/sign-in', 'B\'s sign-in');
+    await signIn(view, B.person);
+    const after = await until('the layout\'s windows', async () => {
+      const now = (await windows(app)).filter((w) => w.kind !== 'bar');
+      return now.length === 2 && now.every((w) => w.path) && !now.some((w) => w.id === extra.id) ? now : null;
+    }, 30_000).catch(async (late) => { throw new Error(`${late.message}: ${JSON.stringify(await notBar())}`); });
+    expect(after.find((w) => w.id === first.id)?.path).toBe(first.path);
+    expect(after.filter((w) => w.id !== first.id).map((w) => w.path)).toEqual([`/plugins/${B.instances[0]}?level=admin`]);
+  } finally { await done(fresh); }
+});
+
 test('Quit is the desktop\'s own, labelled as the operating system labels it, and a page cannot quit', async () => {
   const { fresh, bar } = await freshWithA();
   try {

@@ -80,9 +80,13 @@ class Layouts {
     this.store.save();
   }
 
-  // Open: a deployment not signed in asks for sign-in once, in one window, and then its windows open. Each window
-  // re-enters at its path under the checks every opening meets, so a plugin that is gone or no longer the person's
-  // shows the dashboard's refusal in place. A display that has gone is replaced by another (snap.js, placeOn).
+  // Open: the screen comes to match the desktop layout, as switching a workspace does. A window already open on the
+  // same deployment and path is kept, put back at its saved place and pin; each open window stands for one saved
+  // window at most. A deployment not signed in asks for sign-in once, in one window, and then its windows open. Each
+  // window re-enters at its path under the checks every opening meets, so a plugin that is gone or no longer the
+  // person's shows the dashboard's refusal in place. A display that has gone is replaced by another (snap.js,
+  // placeOn). Every other window open before, but the bar, closes once all the layout's windows are opening: a
+  // sign-in left undone leaves them as they were. Opened again, the same layout changes nothing.
   async open(name) {
     const layout = name === 'last' ? this.store.data.last : this.named(name);
     if (!layout) throw new Error(`No desktop layout is called ${name}.`);
@@ -92,13 +96,31 @@ class Layouts {
       if (!byDeployment.has(w.deployment)) byDeployment.set(w.deployment, []);
       byDeployment.get(w.deployment).push(w);
     }
+    const ready = new Map();
+    for (const [id, wins] of byDeployment) ready.set(id, await this.signedIn(this.store.deployment(id), wins[0].path));
+    // From here to the end nothing waits, so an opening started meanwhile has its windows already counted here.
     const displays = screen.getAllDisplays();
+    const others = new Set([...this.desk.all].filter((w) => w.kind !== 'bar' && !w.win.isDestroyed()));
+    const arrange = (deployment, wins) => {
+      for (const saved of wins) {
+        const bounds = placeOn(saved, displays);
+        const kept = [...others].find((w) => !w.win.isDestroyed() && w.deployment?.id === deployment.id && w.shownOrOpening() === saved.path);
+        if (!kept) { this.openWindow(deployment, saved.path, { bounds, pinned: saved.pinned }); continue; }
+        others.delete(kept);
+        kept.win.setBounds(bounds);
+        kept.win.setAlwaysOnTop(!!saved.pinned, 'floating');
+        kept.update();
+      }
+    };
+    const closeOthers = () => { for (const w of others) if (!w.win.isDestroyed()) w.win.close(); };
+    let signingIn = 0;
     for (const [id, wins] of byDeployment) {
       const deployment = this.store.deployment(id);
-      const openAll = () => { for (const w of wins) this.openWindow(deployment, w.path, { bounds: placeOn(w, displays), pinned: w.pinned }); };
-      if (await this.signedIn(deployment, wins[0].path)) openAll();
-      else this.openSignIn(deployment, openAll);
+      if (ready.get(id)) { arrange(deployment, wins); continue; }
+      signingIn += 1;
+      this.openSignIn(deployment, () => { arrange(deployment, wins); if (--signingIn === 0) closeOthers(); });
     }
+    if (signingIn === 0) closeOthers();
     if (layout.bar && this.desk.bar()) this.desk.bar().win.setBounds(placeOn(layout.bar, displays));
     if (name !== 'last') this.current = name;
   }
