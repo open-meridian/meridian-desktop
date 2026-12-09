@@ -281,9 +281,16 @@ class DeskWindow {
 
   // Where the window shows now, as a path on the deployment's dashboard host it opens again at: the path itself, or
   // for a full page its way in at its path and level. Null for nothing, or a page between the two.
-  currentPath() {
+  currentPath() { return alive(this.view) ? this.pathAt(this.view.webContents.getURL()) : null; }
+
+  // The path the window shows, or while its first page is still on its way, the one it was opened at: what opening a
+  // desktop layout finds an open window by.
+  shownOrOpening() {
     if (!alive(this.view)) return null;
-    const url = this.view.webContents.getURL();
+    return this.view.webContents.getURL() ? this.currentPath() : this.pathAt(this.attempted);
+  }
+
+  pathAt(url) {
     if (!url || !onDeployment(this.deployment.address, url)) return null;
     const u = new URL(url);
     return u.origin === this.deployment.address ? `${u.pathname}${u.search}` : fullPagePath(this.deployment.address, url, this.level);
