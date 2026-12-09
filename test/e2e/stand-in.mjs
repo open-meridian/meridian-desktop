@@ -1,12 +1,13 @@
 // A stand-in deployment for the desktop's run: the dashboard's paths and behaviour the desktop meets, on one
 // port, by Host header: `{name}.localhost` is the dashboard and `{instance}.plugins.{name}.localhost` a plugin's
 // host. It is used where CI's real deployment cannot be: a second deployment, a certificate that changes, and an
-// OIDC deployment. Its markup copies the dashboard's classes the run reads (meridian-core crates/dashboard).
+// OIDC deployment. Its markup copies the dashboard's classes the run reads (meridian-core crates/dashboard, and the
+// bar page's crates/dashboard-pages/src/web/bar.rs). With `bar: false` it is a dashboard from before the bar page.
 import http from 'node:http';
 import https from 'node:https';
 import crypto from 'node:crypto';
 
-export function standIn({ name, instances = ['alpha', 'beta'], person = { name: 'pat', password: 'stand-in-only' }, oidc = false, tls = null }) {
+export function standIn({ name, instances = ['alpha', 'beta'], person = { name: 'pat', password: 'stand-in-only' }, oidc = false, tls = null, bar = true }) {
   const sessions = new Set();
   const cookieName = tls ? '__Host-meridian_session' : 'meridian_session';
   const page = (title, body, extra = {}) => ({ status: 200, headers: { 'content-type': 'text/html; charset=utf-8', ...extra }, body: `<!doctype html><title>${title}</title>${body}` });
@@ -23,6 +24,26 @@ export function standIn({ name, instances = ['alpha', 'beta'], person = { name: 
       // Sign out, as the dashboard's header posts it.
       const out = '<form method="post" action="/sign-out"><input type="hidden" name="form_token" value="stand-in"><button type="submit" id="sign-out">Sign out</button></form>';
       return page('Home', `<h1>Your plugins</h1>${out}<ul class="plugins list">${rows}</ul><p id="cookies">${(req.headers.cookie || '').split(/;\s*/).map((c) => c.split('=')[0]).join(' ')}</p>`);
+    }
+    // The bar page: each plugin's row opens its full page at write, and its area page, each in a new window; then
+    // Connect an agent, Connected clients and Sign out. Search is a GET of the page.
+    if (url.pathname === '/bar' && bar) {
+      if (!signed) return go('/sign-in');
+      const search = (url.searchParams.get('search') || '').trim().toLowerCase();
+      const rows = instances.filter((i) => !search || i.includes(search)).map((i) => '<li class="list-row one-line"><span class="grow">'
+        + `<a class="title" href="/plugins/${i}/enter?level=write" target="_blank" title="${i}">${i}</a><span class="meta">${i}</span></span>`
+        + `<a class="button small" href="/plugins/${i}" target="_blank" title="Open ${i} in the dashboard">Dashboard</a></li>`).join('');
+      return page('Widget catalogue', '<header class="bar"><a class="brand" href="/">Open Meridian</a></header><main class="page"><div class="bar-page">'
+        + `<form class="om-search" method="get" action="/bar" role="search"><input type="search" name="search" value="${search}"><button type="submit">Find</button></form>`
+        + `<ul class="bar-entries panel" aria-label="Widget catalogue">${rows}</ul>`
+        + `<label class="field connect-agent"><span class="label-text">Connect an agent</span><input type="text" readonly value="${tls ? 'https' : 'http'}://${req.headers.host}/mcp"></label>`
+        + '<div class="bar-foot"><a href="/delegations" target="_blank">Connected clients</a>'
+        + '<form method="post" action="/sign-out"><input type="hidden" name="form_token" value="stand-in"><button type="submit">Sign out</button></form></div></div></main>'
+        + `<p id="cookies">${(req.headers.cookie || '').split(/;\s*/).map((c) => c.split('=')[0]).join(' ')}</p>`);
+    }
+    if (url.pathname === '/delegations') {
+      if (!signed) return go('/sign-in');
+      return page('Connected clients', '<h1>Connected clients</h1><p id="no-clients">No client acts for you.</p>');
     }
     if (url.pathname === '/sign-in' && req.method === 'GET') {
       if (oidc) return go('https://identity.example.invalid/authorize?client_id=stand-in');

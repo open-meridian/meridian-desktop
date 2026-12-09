@@ -4,6 +4,9 @@ All notable changes to Meridian Desktop are recorded here, in the [Keep a Change
 
 ## [Unreleased]
 
+### Changed
+- After sign-in the bar shows your deployment's widget catalogue, and each of its links opens in a window of its own on the bar's display. ([#12](https://github.com/open-meridian/meridian-desktop/pull/12))
+
 ### Fixed
 - A button on the bar that is turned off, such as Open with no desktop layout saved, now looks turned off. ([#11](https://github.com/open-meridian/meridian-desktop/pull/11))
 

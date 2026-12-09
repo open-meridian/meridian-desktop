@@ -9,7 +9,7 @@
 import { test } from '@playwright/test';
 import fs from 'node:fs';
 import os from 'node:os';
-import { launch, profile, strip, page, pluginPage, signIn, deploymentA, until } from './harness.mjs';
+import { launch, profile, strip, page, pluginPage, deploymentA, until, signInInBar, listedIn, barLink, follow } from './harness.mjs';
 import { judge } from './soak-rule.mjs';
 
 const MINUTES = Number(process.env.SOAK_MINUTES || 60);
@@ -30,13 +30,10 @@ test('memory stays flat over the soak', async () => {
   await bar.fill('#add input[name=address]', A.address);
   await bar.click('#add button[type=submit]');
   const view = await page(app, (u) => new URL(u).origin === A.address);
-  await view.click('a[href="/sign-in"]');
-  await signIn(view, A.person);
-  await view.waitForSelector('li[data-instance]');
-  const listed = await view.$$eval('li[data-instance]', (rows) => rows.map((r) => r.dataset.instance));
+  await signInInBar(view, A.person);
+  const listed = await listedIn(view);
   for (const instance of listed) {
-    await app.evaluate((_e, i) => globalThis.desktop.desk.bar().view.webContents.executeJavaScript(
-      `document.querySelector('li[data-instance="${i}"] a.plugin-level').click()`), instance);
+    await follow(app, view, barLink(view, instance, 'area'));
     const area = await page(app, (u) => new URL(u).origin === A.address && new URL(u).pathname === `/plugins/${instance}`, `${instance}'s area page`);
     await pluginPage(area, instance, A.address);
   }

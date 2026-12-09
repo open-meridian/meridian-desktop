@@ -3,8 +3,8 @@
 The Open Meridian desktop application: a hardened Electron browser with a trading desk's window manager, pointed at
 one or more Open Meridian deployments. It shows the deployment's own pages and adds nothing a page can call.
 
-- **The bar** shows your deployment's plugins home; each plugin opens in a window of its own, on the plugin's own
-  page. Manage opens the plugin's page in the dashboard, with its Summary and Settings.
+- **The bar** shows your deployment's widget catalogue once you sign in; each plugin opens in a window of its own, on
+  the plugin's own page, and its Dashboard link opens its page in the dashboard, with its Summary and Settings.
 - **Windows** carry a frame that names the deployment and the plugin, snap to each other's edges, and can be pinned
   on top.
 - **Desktop layouts** keep where your windows are and what they show. From the bar you save, open, rename, remove,

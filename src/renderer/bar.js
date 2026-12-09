@@ -1,7 +1,7 @@
 'use strict';
 // The bar's own part (spec requirement 7): the person's deployments, their desktop layouts (save, open, rename,
 // remove, export, import, and the one that opens at launch), the global shortcut, and Quit. Below it, the deployment
-// view shows the deployment's plugins home; its plugin links open plugin windows.
+// view shows the deployment's bar page; each of its links opens in a window of its own.
 const $ = (id) => document.getElementById(id);
 let state = null;
 let platform = '';

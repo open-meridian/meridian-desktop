@@ -8,7 +8,7 @@
 // at the provider and comes back signed in. Run only by that job: with its settings missing, it fails.
 import { test, expect, chromium } from '@playwright/test';
 import fs from 'node:fs';
-import { launch, profile, page, strip, until } from './harness.mjs';
+import { launch, profile, strip, until } from './harness.mjs';
 
 const address = process.env.DESKTOP_FIRM_DEPLOYMENT;
 const issuer = process.env.DESKTOP_FIRM_ISSUER;
@@ -30,10 +30,14 @@ test('a deployment signing in through a firm\'s provider says to use the browser
     const bar = await strip(app);
     await bar.fill('#add input[name=address]', address);
     await bar.click('#add button[type=submit]');
-    const view = await page(app, at(deployment), 'the bar\'s view of the deployment');
-    await view.waitForSelector('a[href="/sign-in"]');
-    await view.click('a[href="/sign-in"]');
-    await bar.waitForSelector('[data-notice="browser-sign-in"]');
+    // The bar page sends somebody not signed in to sign-in, and so to the provider; a dashboard from before the bar
+    // page shows its home, which offers sign-in.
+    await until('the window to say to use the browser', async () => {
+      if (await bar.$('[data-notice="browser-sign-in"]')) return true;
+      const home = app.context().pages().find((p) => at(deployment)(p.url()));
+      if (home && await home.$('a[href="/sign-in"]')) await home.click('a[href="/sign-in"]');
+      return false;
+    });
     expect(app.context().pages().some((p) => at(provider)(p.url())), 'the provider\'s page in no desktop window').toBe(false);
     expect(await opened(app), 'nothing opened in the browser by itself').toEqual([]);
     // Open in browser sends the person's browser to the deployment, which signs them in there.

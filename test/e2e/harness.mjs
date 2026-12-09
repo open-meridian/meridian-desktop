@@ -38,7 +38,7 @@ export async function launch(dir) {
 // The desktop's windows, as the main process knows them.
 export function windows(app) {
   return app.evaluate(() => [...globalThis.desktop.desk.all].map((w) => ({
-    kind: w.kind, deployment: w.deployment?.id ?? null, path: w.currentPath(), bounds: w.win.getBounds(),
+    id: w.win.id, kind: w.kind, deployment: w.deployment?.id ?? null, path: w.currentPath(), bounds: w.win.getBounds(),
     pinned: w.win.isAlwaysOnTop(), url: w.view?.webContents && !w.view.webContents.isDestroyed() ? w.view.webContents.getURL() : null,
     notice: w.deployment ? globalThis.desktop.desk.notices.get(w.deployment.id) ?? null : null,
   })));
@@ -112,6 +112,41 @@ export async function signIn(view, person) {
   await view.fill('#name', person.name);
   await view.fill('#password', person.password);
   await Promise.all([view.waitForNavigation({ timeout: 30_000 }).catch(() => {}), view.click('button[type=submit]')]);
+}
+
+// The bar's view shows the bar page; a dashboard from before it (as CI's released chart is) shows the plugins home.
+export const onBarPage = (view) => new URL(view.url()).pathname === '/bar';
+
+// Signed in inside the bar: the bar page sends somebody not signed in to sign-in; a dashboard's home offers it.
+export async function signInInBar(view, person) {
+  await view.waitForSelector('#name, a[href="/sign-in"]', { timeout: 30_000 });
+  if (await view.$('a[href="/sign-in"]')) await view.click('a[href="/sign-in"]');
+  await signIn(view, person);
+  await view.waitForSelector('ul.bar-entries, li[data-instance]', { timeout: 30_000 });
+}
+
+// The instances the bar lists.
+export const listedIn = (view) => (onBarPage(view)
+  ? view.$$eval('ul.bar-entries a.title', (as) => as.map((a) => a.getAttribute('href').split('/')[2]))
+  : view.$$eval('li[data-instance]', (rows) => rows.map((r) => r.dataset.instance)));
+
+// The bar's link to a plugin's area page (`area`: on the bar page its Dashboard link, on the home Manage) or to its
+// full page (`full`: the bar page's title link, at the level it names; on the home the link at `level`, or the first
+// one below admin).
+export function barLink(view, instance, which, level) {
+  if (onBarPage(view)) return which === 'area' ? `ul.bar-entries a[href="/plugins/${instance}"]` : `ul.bar-entries a.title[href^="/plugins/${instance}/enter"]`;
+  const row = `li[data-instance="${instance}"]`;
+  if (which === 'area') return `${row} a.plugin-level`;
+  return level ? `${row} a.plugin-level[data-level="${level}"]` : `${row} a.plugin-level:not([data-level="admin"])`;
+}
+
+// A link in the bar followed as the person follows it; its href. Clicked from the main process: Playwright waits
+// forever on a navigation the desktop cancels.
+export async function follow(app, view, selector) {
+  const href = await view.getAttribute(selector, 'href');
+  await app.evaluate((_e, sel) => globalThis.desktop.desk.bar().view.webContents.executeJavaScript(
+    `document.querySelector(${JSON.stringify(sel)}).click()`), selector);
+  return href;
 }
 
 // Deployment A: CI's real deployment when it is named, otherwise a stand-in.

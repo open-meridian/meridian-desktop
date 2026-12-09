@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { app, protocol, ipcMain, shell, dialog, globalShortcut } = require('electron');
 const { Store } = require('./store');
-const { Desk } = require('./windows');
+const { Desk, BAR_PAGE } = require('./windows');
 const { Layouts } = require('./layouts');
 const { Shortcut } = require('./shortcut');
 const { refusal } = require('../renderer/keys');
@@ -129,8 +129,8 @@ function stamp(d) {
   return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}`;
 }
 
-// The bar brought forward, by the global shortcut or a second launch. Until the dashboard's bar page gives it a search
-// box, the shortcut focuses the bar itself.
+// The bar brought forward, by the global shortcut or a second launch. Until the strip has its search box, the shortcut
+// focuses the bar itself.
 function bringBarForward() {
   const bar = desk?.bar();
   if (!bar || bar.win.isDestroyed()) return;
@@ -163,7 +163,7 @@ const ACTIONS = {
   minimize: (w) => w.win.minimize(),
   maximize: (w) => (w.win.isMaximized() ? w.win.unmaximize() : w.win.maximize()),
   pin: (w) => { w.win.setAlwaysOnTop(!w.win.isAlwaysOnTop(), 'floating'); w.update(); },
-  duplicate: (w) => { if (w.kind !== 'bar' && w.currentPath()) openWindow(w.deployment, w.currentPath()); },
+  duplicate: (w) => { if (w.kind !== 'bar' && w.currentPath()) openWindow(w.deployment, w.currentPath(), { near: w }); },
   reload: (w) => w.retry(),
   height: (w, px) => w.setStripHeight(Number(px) || 0),
   openInBrowser: (w) => w.deployment && openOutside(w.deployment.address),
@@ -181,17 +181,17 @@ const BAR_ACTIONS = {
   addDeployment: (w, form) => {
     const added = store.addDeployment(form || {});
     store.setActive(added.id);
-    w.attach(added, '/');
+    w.attach(added, BAR_PAGE);
     return barState();
   },
   removeDeployment: (w, id) => {
     for (const each of [...desk.all]) if (each.kind !== 'bar' && each.deployment?.id === id) each.win.close();
     store.removeDeployment(id);
     const next = store.deployment(store.data.active);
-    if (next) w.attach(next, '/'); else w.detach();
+    if (next) w.attach(next, BAR_PAGE); else w.detach();
     return barState();
   },
-  selectDeployment: (w, id) => { const d = store.deployment(id); if (d) { store.setActive(id); w.attach(d, '/'); } return barState(); },
+  selectDeployment: (w, id) => { const d = store.deployment(id); if (d) { store.setActive(id); w.attach(d, BAR_PAGE); } return barState(); },
   saveLayout: (w, name) => { layouts.save(name); return barState(); },
   openLayout: async (w, name) => { await layouts.open(String(name)); return barState(); },
   renameLayout: (w, names) => { layouts.rename(String(names?.from), names?.to); return barState(); },
@@ -254,7 +254,7 @@ app.whenReady().then(() => {
   servePages();
   wireIpc();
   const active = store.deployment(store.data.active);
-  const bar = desk.open('bar', active, '/', { bounds: store.data.last?.bar?.bounds });
+  const bar = desk.open('bar', active, BAR_PAGE, { bounds: store.data.last?.bar?.bounds });
   // The desktop layout marked to open at launch opens with the bar, once its deployments are signed in.
   if (store.data.launchLayout) layouts.open(store.data.launchLayout).catch((f) => log(f.message));
   updates.start(log);

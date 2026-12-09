@@ -75,10 +75,47 @@ function pluginInstance(address, target) {
   return host.endsWith(suffix) ? host.slice(0, -suffix.length) : null;
 }
 
+// The plugin instance a dashboard path enters, `/plugins/{instance}/enter` (its full page's way in), or null.
+function enterInstance(address, target) {
+  if (!onDeployment(address, target)) return null;
+  const url = new URL(target);
+  if (url.hostname.toLowerCase() !== new URL(address).hostname.toLowerCase()) return null;
+  const m = /^\/plugins\/([a-z0-9](?:[a-z0-9-]*[a-z0-9])?)\/enter\/?$/.exec(url.pathname);
+  return m ? m[1] : null;
+}
+
+// The bar page, `/bar` (meridian-design spec/a-plugin-declares-widgets-and-windows-link, section 6.5).
+const BAR_PAGE = '/bar';
+
+// Whether a URL is a page of the dashboard's own host at `path`, whatever it asks.
+function onDashboardAt(address, target, path) {
+  if (!onDeployment(address, target)) return false;
+  const url = new URL(target);
+  return url.hostname.toLowerCase() === new URL(address).hostname.toLowerCase() && url.pathname === path;
+}
+
+// What the bar shows of a dashboard: the bar page itself, and the sign-in and sign-out that end at it. Anything else
+// followed from the bar page opens in a window of its own.
+function staysInBar(address, target) {
+  return [BAR_PAGE, '/sign-in', '/sign-out'].some((path) => onDashboardAt(address, target, path));
+}
+
+// Where a link followed on the bar page opens (requirements 19 and 24 of the same spec): as it is, in a window of its
+// own. A plugin's full page (`/plugins/{instance}/enter?level=`) and its area page (`/plugins/{instance}`) open in a
+// plugin window, and any other dashboard page, Connected clients among them, in a dashboard window. Null for a link
+// off the dashboard's own host.
+function openedFromBarPage(address, target) {
+  if (!onDeployment(address, target)) return null;
+  const url = new URL(target);
+  if (url.hostname.toLowerCase() !== new URL(address).hostname.toLowerCase()) return null;
+  const plugin = areaInstance(address, target) || enterInstance(address, target);
+  return { kind: plugin ? 'plugin' : 'dashboard', path: `${url.pathname}${url.search}${url.hash}` };
+}
+
 const LEVELS = ['admin', 'write', 'read'];
 
-// Where a plugin link followed in the bar opens its window (spec requirement 2, amended 2026-12-08, question 16c):
-// the plugin's full page, through `/plugins/{instance}/enter` at the level the link named; or its area page for
+// Where a plugin link followed in the plugins home opens its window, in the bar of a dashboard that has no bar page
+// (spec requirement 2, amended 2026-12-08, question 16c): the plugin's full page, through `/plugins/{instance}/enter` at the level the link named; or its area page for
 // Manage and for one of the area's tabs, which are the area's (its Summary and Settings). Null for any other path.
 function openedFromBar(address, target) {
   const instance = areaInstance(address, target);
@@ -123,5 +160,6 @@ function mayOpenOutside(target) {
 
 module.exports = {
   isLoopbackName, canonicalAddress, onDeployment, hostOnDeployment, plainAllowed, areaInstance, pluginInstance, openedFromBar,
-  fullPagePath, signInCheckPath, isKeptPath, mayOpenOutside,
+  enterInstance, BAR_PAGE, onDashboardAt, staysInBar, openedFromBarPage, fullPagePath, signInCheckPath, isKeptPath,
+  mayOpenOutside,
 };

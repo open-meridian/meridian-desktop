@@ -5,7 +5,7 @@
 import { test, expect } from '@playwright/test';
 import fs from 'node:fs';
 import path from 'node:path';
-import { launch, profile, windows, page, strip, signIn, until, REPO } from './harness.mjs';
+import { launch, profile, windows, page, strip, signIn, until, REPO, signInInBar, onBarPage, barLink, follow } from './harness.mjs';
 
 test.describe.configure({ mode: 'serial' });
 
@@ -51,21 +51,17 @@ async function addAndSignIn(theApp, who) {
   await bar.fill('#add input[name=name]', NAME);
   await bar.click('#add button[type=submit]');
   const view = await page(theApp, (u) => new URL(u).origin === ADDRESS, 'the bar\'s view of the deployment');
-  await view.waitForSelector('a[href="/sign-in"]');
-  await view.click('a[href="/sign-in"]');
-  await signIn(view, who);
-  await view.waitForSelector('li[data-instance]');
+  await signInInBar(view, who);
   return view;
 }
 
-// The plugin's View, opened from the bar's home page as the person opens it; its full page.
+// The plugin's View, opened from the bar as the person opens it; its full page. The bar page's link names the level
+// the person holds, View here; the plugins home offers each level.
 async function openAtView(theApp, home, instance) {
-  const link = `li[data-instance="${instance}"] a.plugin-level[data-level="read"]`;
-  const offered = await home.$$eval(`li[data-instance="${instance}"] a.plugin-level`, (as) => as.map((a) => `${a.dataset.level} ${a.getAttribute('href')}`));
-  expect(offered.some((o) => o.startsWith('read ')), `the home page offers ${instance} at View: ${JSON.stringify(offered)}`).toBe(true);
-  // Clicked from the main process: Playwright waits forever on a navigation the desktop cancels.
-  await theApp.evaluate((_e, l) => globalThis.desktop.desk.bar().view.webContents.executeJavaScript(
-    `document.querySelector('${l}').click()`), link);
+  const link = barLink(home, instance, 'full', 'read');
+  const href = await home.getAttribute(link, 'href').catch(() => null);
+  expect(href && (!onBarPage(home) || new URL(href, ADDRESS).searchParams.get('level') === 'read'), `the bar offers ${instance} at View: ${href}`).toBeTruthy();
+  await follow(theApp, home, link);
   return fullPage(theApp, instance);
 }
 
