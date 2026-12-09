@@ -3,13 +3,19 @@
 import { test, expect } from '@playwright/test';
 import fs from 'node:fs';
 import path from 'node:path';
-import { launch, profile, windows, page, pluginPage, strip, signIn, deploymentA, standIn, certificate, until, barGeometry, barShot, REPO } from './harness.mjs';
+import {
+  launch, profile, windows, page, pluginPage, strip, deploymentA, standIn, certificate, until, barGeometry, barShot, REPO,
+  signIn, onBarPage, signInInBar, listedIn, barLink, follow,
+} from './harness.mjs';
 
 test.describe.configure({ mode: 'serial' });
 
 let A, B, oidc, app, dir;
 const opened = (app) => app.evaluate(() => globalThis.openedOutside);
 const areaOf = (i) => (u) => { const x = new URL(u); return x.origin === A.address && x.pathname === `/plugins/${i}`; };
+
+// The bar's view of A: the bar page, or on a dashboard from before it (CI's released chart), the plugins home.
+const barOfA = () => page(app, (u) => new URL(u).origin === A.address && ['/bar', '/'].includes(new URL(u).pathname), 'the bar\'s view of A');
 
 test.beforeAll(async () => {
   A = await deploymentA();
@@ -48,9 +54,10 @@ test('on first run the bar is only its form: no part of the window is left witho
     await bar.fill('#add input[name=address]', B.address);
     await bar.click('#add button[type=submit]');
     await page(first, (u) => new URL(u).origin === B.address, 'the bar\'s view of B');
+    // The bar page's panel beneath the strip is 640 high, whatever height the strip takes.
     await settle('the view to fill the window', (g) => g.view && g.view.y === g.strip.height && g.view.x === 0
       && g.view.width === g.content.width && g.strip.height + g.view.height === g.content.height
-      && g.content.height === 640 && g.content.width === alone.content.width, '2-deployment-added.png');
+      && g.view.height === 640 && g.content.width === alone.content.width, '2-deployment-added.png');
 
     // Removed again: the bar is only its form once more.
     await bar.click('#remove');
@@ -68,10 +75,7 @@ test('a deployment is added, and its local account signs in inside the window', 
   await bar.fill('#add input[name=name]', 'Deployment A');
   await bar.click('#add button[type=submit]');
   const view = await page(app, (u) => new URL(u).origin === A.address, 'the bar\'s view of A');
-  await view.waitForSelector('a[href="/sign-in"]');
-  await view.click('a[href="/sign-in"]');
-  await signIn(view, A.person);
-  await view.waitForSelector('li[data-instance]');
+  await signInInBar(view, A.person);
 });
 
 test('a build the release workflow did not mark signed says so on the bar', async () => {
@@ -79,23 +83,25 @@ test('a build the release workflow did not mark signed says so on the bar', asyn
   await until('the bar\'s build label', async () => (await bar.textContent('#build')) === 'Unsigned build' && await bar.isVisible('#build'));
 });
 
-test('the bar shows the plugins home, and opens every plugin the person may open, on its area page', async () => {
-  const view = await page(app, (u) => new URL(u).origin === A.address && new URL(u).pathname === '/');
-  const listed = await view.$$eval('li[data-instance]', (rows) => rows.map((r) => r.dataset.instance));
+test('after sign-in the bar shows the bar page, whose link opens every plugin the person may open on its area page, in a window', async () => {
+  const view = await barOfA();
+  // A stand-in has the bar page; CI's released chart is from before it, and shows its plugins home.
+  if (!A.real) expect(new URL(view.url()).pathname).toBe('/bar');
+  const before = view.url();
+  const listed = await listedIn(view);
   // Every plugin launched for the run is listed; every one listed is opened below.
   expect(listed).toEqual(expect.arrayContaining(A.instances));
   expect(listed.length).toBeGreaterThan(0);
   for (const instance of listed) {
-    // Clicked from the main process: Playwright waits forever on a navigation the desktop cancels.
-    await app.evaluate((_e, i) => globalThis.desktop.desk.bar().view.webContents.executeJavaScript(
-      `document.querySelector('li[data-instance="${i}"] a.plugin-level').click()`), instance);
+    await follow(app, view, barLink(view, instance, 'area'));
     const area = await page(app, areaOf(instance), `${instance}'s area page`);
     // Top-level: the window's own page is the dashboard's area page; the plugin page is framed on its own host.
     const host = `${instance}.plugins.${new URL(A.address).hostname}`;
     const framed = await pluginPage(area, instance, A.address);
     expect(areaOf(instance)(area.url())).toBe(true);
     expect(new URL(framed.url()).hostname).toBe(host);
-    expect(new URL(view.url()).pathname).toBe('/');
+    // The bar still shows what it showed: the area page opened in a window, not inside the bar.
+    expect(view.url()).toBe(before);
   }
   const wins = await windows(app);
   for (const instance of listed) expect(wins.some((w) => w.kind === 'plugin' && w.path?.startsWith(`/plugins/${instance}`))).toBe(true);
@@ -150,8 +156,7 @@ test('two deployments keep their sessions apart', async () => {
   await bar.fill('#add input[name=address]', B.address);
   await bar.click('#add button[type=submit]');
   const view = await page(app, (u) => new URL(u).origin === B.address, 'the bar\'s view of B');
-  await view.click('a[href="/sign-in"]');
-  await signIn(view, B.person);
+  await signInInBar(view, B.person);
   await view.waitForSelector('#cookies');
   const jars = await app.evaluate(async () => {
     const out = {};
@@ -167,16 +172,17 @@ test('two deployments keep their sessions apart', async () => {
   expect(jars[B.address]).toEqual([hostB]);
   expect(await view.textContent('#cookies')).not.toContain('meridian_session=');
   await bar.selectOption('#deployments', { label: 'Deployment A' });
-  await page(app, (u) => new URL(u).origin === A.address && new URL(u).pathname === '/');
+  await barOfA();
 });
 
-test('the bar opens a plugin at Open on its full page, top-level on its own host, the frame naming it', async () => {
-  const view = await page(app, (u) => new URL(u).origin === A.address && new URL(u).pathname === '/');
-  const offered = await view.$$eval('li[data-instance] a.plugin-level:not([data-level="admin"])', (as) => as.map((a) => [a.closest('li').dataset.instance, a.dataset.level]));
+test('the bar opens a plugin at the level its link names on its full page, top-level on its own host, the frame naming it', async () => {
+  const view = await barOfA();
+  const offered = onBarPage(view) ? await listedIn(view)
+    : await view.$$eval('li[data-instance] a.plugin-level:not([data-level="admin"])', (as) => as.map((a) => a.closest('li').dataset.instance));
   test.skip(!offered.length, 'the deployment offers no plugin at Open or View to this person');
-  const [instance, level] = offered[0];
-  await app.evaluate((_e, [i, l]) => globalThis.desktop.desk.bar().view.webContents.executeJavaScript(
-    `document.querySelector('li[data-instance="${i}"] a.plugin-level[data-level="${l}"]').click()`), [instance, level]);
+  const instance = offered[0];
+  const href = await follow(app, view, barLink(view, instance, 'full'));
+  const level = new URL(href, A.address).searchParams.get('level');
   const host = `${instance}.plugins.${new URL(A.address).hostname}`;
   const full = await page(app, (u) => new URL(u).hostname === host && !new URL(u).pathname.startsWith('/.meridian/'), `${instance}'s full page`);
   // Top-level: the window's own page is the plugin's, with no dashboard page around it.
@@ -189,6 +195,62 @@ test('the bar opens a plugin at Open on its full page, top-level on its own host
   const kept = (await windows(app)).find((w) => w.url?.includes(host));
   expect(kept.path).toMatch(new RegExp(`^/plugins/${instance}/enter\\?path=`));
   expect(new URLSearchParams(kept.path.split('?')[1]).get('level')).toBe(level);
+});
+
+// Windows opened by `act`, waited for, checked by `check` and closed again, so later checks see only the plugins'.
+async function opening(act, what) {
+  const before = new Set((await windows(app)).map((w) => w.id));
+  await act();
+  const added = await until(what, async () => {
+    const now = (await windows(app)).filter((w) => !before.has(w.id) && w.path);
+    return now.length ? now : null;
+  });
+  await app.evaluate((_e, ids) => { for (const w of globalThis.desktop.desk.all) if (ids.includes(w.win.id)) w.win.close(); }, added.map((w) => w.id));
+  return added;
+}
+
+test('the bar page\'s other links open in windows of their own: Connected clients in a dashboard window; its search stays in the bar', async () => {
+  const view = await barOfA();
+  test.skip(A.real && !onBarPage(view), 'this dashboard is from before the bar page');
+  expect(new URL(view.url()).pathname).toBe('/bar');
+  const shown = view.url();
+  const clients = await opening(() => follow(app, view, 'a[href="/delegations"]'), 'Connected clients\' window');
+  expect(clients.map((w) => [w.kind, w.path])).toEqual([['dashboard', '/delegations']]);
+  // A link that leaves the bar page in the same window, the mark's link to the dashboard's home, opens a window too.
+  const home = await opening(() => follow(app, view, 'header a.brand'), 'the home\'s window');
+  expect(home.map((w) => [w.kind, w.path])).toEqual([['dashboard', '/']]);
+  expect(view.url()).toBe(shown);
+  // Search is the bar page's own: it stays in the bar.
+  const instance = (await listedIn(view))[0];
+  await app.evaluate((_e, words) => globalThis.desktop.desk.bar().view.webContents.executeJavaScript(
+    `(() => { const f = document.querySelector('form.om-search'); f.querySelector('input[name=search]').value = ${JSON.stringify(words)}; f.requestSubmit(); })()`), instance);
+  await until('the search in the bar', () => new URL(view.url()).searchParams.get('search') === instance);
+  expect(new URL(view.url()).pathname).toBe('/bar');
+  expect(await listedIn(view)).toContain(instance);
+  await app.evaluate(() => { const b = globalThis.desktop.desk.bar(); b.show('/bar'); });
+  await until('the bar page again', () => view.url() === shown);
+});
+
+test('a plugin window opened from the bar opens on the bar\'s display', async () => {
+  const view = await barOfA();
+  const instance = (await listedIn(view))[0];
+  // The display the bar is on, as the screen answers it here: the right half of this machine's work area.
+  const area = await app.evaluate(({ screen }) => {
+    const real = screen.getPrimaryDisplay().workArea;
+    const half = { x: real.x + Math.floor(real.width / 2), y: real.y, width: Math.floor(real.width / 2), height: real.height };
+    globalThis.realDisplayMatching = screen.getDisplayMatching;
+    screen.getDisplayMatching = (rect) => ({ ...globalThis.realDisplayMatching.call(screen, rect), workArea: half });
+    return half;
+  });
+  try {
+    const [win] = await opening(() => follow(app, view, barLink(view, instance, 'area')), `${instance}'s window`);
+    const b = win.bounds;
+    const inside = b.x >= area.x && b.y >= area.y && b.x + b.width <= area.x + area.width && b.y + b.height <= area.y + area.height;
+    expect(inside, `${JSON.stringify(b)} in ${JSON.stringify(area)}`).toBe(true);
+    expect(Math.abs(b.x + b.width / 2 - (area.x + area.width / 2))).toBeLessThanOrEqual(1);
+  } finally {
+    await app.evaluate(({ screen }) => { screen.getDisplayMatching = globalThis.realDisplayMatching; });
+  }
 });
 
 test('a desktop layout is saved, and opening it puts back each window: its path, bounds and pin', async () => {
@@ -265,12 +327,34 @@ test('a deployment that signs in through a firm\'s identity provider says to use
   const bar = await strip(app);
   await bar.fill('#add input[name=address]', oidc.address);
   await bar.click('#add button[type=submit]');
-  const view = await page(app, (u) => new URL(u).origin === oidc.address);
-  await view.click('a[href="/sign-in"]');
+  // The bar page sends somebody not signed in to the dashboard's sign-in, which leaves for the provider.
   await bar.waitForSelector('[data-notice="browser-sign-in"]');
+  expect(app.context().pages().some((p) => p.url().includes('identity.example.invalid'))).toBe(false);
   expect((await opened(app)).some((u) => u.includes('identity.example.invalid'))).toBe(false);
   await app.close();
   app = null;
+});
+
+test('a dashboard from before the bar page shows its plugins home in the bar, as before', async () => {
+  const older = await standIn({ name: 'older', bar: false });
+  const fresh = profile();
+  app = await launch(fresh);
+  try {
+    const bar = await strip(app);
+    await bar.fill('#add input[name=address]', older.address);
+    await bar.click('#add button[type=submit]');
+    const view = await page(app, (u) => new URL(u).origin === older.address && new URL(u).pathname === '/', 'the older dashboard\'s home');
+    await signInInBar(view, older.person);
+    expect(new URL(view.url()).pathname).toBe('/');
+    const [win] = await opening(() => follow(app, view, barLink(view, older.instances[0], 'area')), 'the plugin\'s window');
+    expect(win.kind).toBe('plugin');
+    expect(win.path).toBe(`/plugins/${older.instances[0]}?level=admin`);
+  } finally {
+    await app.close();
+    app = null;
+    fs.rmSync(fresh, { recursive: true, force: true });
+    await older.close();
+  }
 });
 
 test('a self-signed certificate is pinned when accepted, and a changed one is refused with both fingerprints', async () => {
@@ -286,7 +370,7 @@ test('a self-signed certificate is pinned when accepted, and a changed one is re
   const first = await bar.textContent('code[data-fingerprint="seen"]');
   await bar.click('button[data-act="acceptCertificate"]');
   const view = await page(app, (u) => new URL(u).origin === pinned.address, 'the pinned deployment');
-  await view.waitForSelector('a[href="/sign-in"]');
+  await view.waitForSelector('#name');
   expect(await app.evaluate(() => globalThis.desktop.store.deployments()[0].pins)).toEqual([first]);
 
   // The same address, now answering with another certificate.
@@ -321,17 +405,14 @@ async function freshWithA() {
   await bar.fill('#add input[name=name]', 'Deployment A');
   await bar.click('#add button[type=submit]');
   const view = await page(app, (u) => new URL(u).origin === A.address, 'the bar\'s view of A');
-  await view.waitForSelector('a[href="/sign-in"]');
-  await view.click('a[href="/sign-in"]');
-  await signIn(view, A.person);
-  await view.waitForSelector('li[data-instance]');
+  await signInInBar(view, A.person);
   return { fresh, bar, view };
 }
-// A plugin opened from the bar as the person opens it, by its first link; the window it opened.
+// A plugin opened from the bar as the person opens it, on its area page; the window it opened.
 async function openFromBar(instance) {
   const before = (await windows(app)).filter((w) => w.kind === 'plugin').length;
-  await app.evaluate((_e, i) => globalThis.desktop.desk.bar().view.webContents.executeJavaScript(
-    `document.querySelector('li[data-instance="${i}"] a.plugin-level').click()`), instance);
+  const view = await barOfA();
+  await follow(app, view, barLink(view, instance, 'area'));
   return until(`${instance}'s window`, async () => {
     const wins = (await windows(app)).filter((w) => w.kind === 'plugin' && w.path);
     return wins.length > before ? wins : null;

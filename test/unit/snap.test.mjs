@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import snapping from '../../src/main/snap.js';
 
-const { snap, groups, fit, placeOn, NEAR } = snapping;
+const { snap, groups, fit, placeOn, centredIn, NEAR } = snapping;
 const area = { x: 0, y: 25, width: 1920, height: 1055 };
 
 test('an edge within reach meets the edge beside it; size is kept', () => {
@@ -59,4 +59,10 @@ test('a window on a display still there stays as saved; one off every display, o
   assert.ok(now.some((d) => within(placeOn(lost, now), d.workArea)));
   const huge = { bounds: { x: 3840, y: 0, width: 5000, height: 3000 }, display: { x: 3840, y: 0, width: 5120, height: 2880 } };
   assert.ok(now.some((d) => within(placeOn(huge, now), d.workArea)));
+});
+
+test('a new window opens centred on the display it is opened on, never larger than its work area', () => {
+  const second = { x: 1920, y: 0, width: 2560, height: 1415 };
+  assert.deepEqual(centredIn({ width: 1100, height: 760 }, second), { x: 1920 + 730, y: 328, width: 1100, height: 760 });
+  assert.deepEqual(centredIn({ width: 1100, height: 760 }, { x: -1280, y: 0, width: 1280, height: 700 }), { x: -1190, y: 0, width: 1100, height: 700 });
 });

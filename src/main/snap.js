@@ -93,4 +93,10 @@ function nearest(rect, displays) {
   return [...displays].sort((a, b) => overlap(b) - overlap(a) || distance(a) - distance(b))[0];
 }
 
-module.exports = { NEAR, snap, touching, groups, fit, placeOn };
+// A new window of `size` with no place of its own: centred in the work area of the display it opens on, and no larger.
+function centredIn(size, area) {
+  const width = Math.min(size.width, area.width), height = Math.min(size.height, area.height);
+  return { x: Math.round(area.x + (area.width - width) / 2), y: Math.round(area.y + (area.height - height) / 2), width, height };
+}
+
+module.exports = { NEAR, snap, touching, groups, fit, placeOn, centredIn };

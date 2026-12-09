@@ -2,7 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import origins from '../../src/main/origins.js';
 
-const { canonicalAddress, onDeployment, plainAllowed, areaInstance, isKeptPath, hostOnDeployment, mayOpenOutside, pluginInstance, openedFromBar, fullPagePath, signInCheckPath } = origins;
+const {
+  canonicalAddress, onDeployment, plainAllowed, areaInstance, isKeptPath, hostOnDeployment, mayOpenOutside, pluginInstance, openedFromBar,
+  fullPagePath, signInCheckPath, enterInstance, staysInBar, openedFromBarPage, onDashboardAt,
+} = origins;
 
 test('an address is made canonical, and plain http is only for loopback names', () => {
   assert.equal(canonicalAddress('meridian.example.com'), 'https://meridian.example.com');
@@ -85,4 +88,27 @@ test('whether a person is signed in is asked of the area page, never of a way in
   assert.equal(signInCheckPath('/plugins/fx/enter?path=%2Fx&level=read'), '/plugins/fx');
   assert.equal(signInCheckPath('/plugins/fx?level=admin'), '/plugins/fx?level=admin');
   assert.equal(signInCheckPath('not a path'), '/');
+});
+
+test('a link on the bar page opens as it is: a plugin\'s full page and area page in a plugin window, Connected clients in a dashboard window', () => {
+  const dep = 'http://meridian.localhost';
+  assert.deepEqual(openedFromBarPage(dep, 'http://meridian.localhost/plugins/fx/enter?level=write'), { kind: 'plugin', path: '/plugins/fx/enter?level=write' });
+  assert.deepEqual(openedFromBarPage(dep, 'http://meridian.localhost/plugins/fx'), { kind: 'plugin', path: '/plugins/fx' });
+  assert.deepEqual(openedFromBarPage(dep, 'http://meridian.localhost/delegations'), { kind: 'dashboard', path: '/delegations' });
+  assert.deepEqual(openedFromBarPage(dep, 'http://meridian.localhost/admin#plugins'), { kind: 'dashboard', path: '/admin#plugins' });
+  assert.deepEqual(openedFromBarPage(dep, 'http://meridian.localhost/'), { kind: 'dashboard', path: '/' });
+  assert.equal(openedFromBarPage(dep, 'http://fx.plugins.meridian.localhost/'), null);
+  assert.equal(openedFromBarPage(dep, 'https://example.org/plugins/fx'), null);
+  assert.equal(enterInstance(dep, 'http://meridian.localhost/plugins/fx/enter?path=%2F'), 'fx');
+  assert.equal(enterInstance(dep, 'http://meridian.localhost/plugins/fx'), null);
+  assert.equal(enterInstance(dep, 'http://fx.plugins.meridian.localhost/plugins/fx/enter'), null);
+});
+
+test('the bar keeps only the bar page, its search and pages, and the sign-in and sign-out that end at it', () => {
+  const dep = 'http://meridian.localhost';
+  for (const kept of ['/bar', '/bar?search=fx&cursor=10', '/sign-in', '/sign-out']) assert.ok(staysInBar(dep, `${dep}${kept}`), kept);
+  for (const away of ['/', '/delegations', '/plugins/fx', '/bars', '/bar/x']) assert.ok(!staysInBar(dep, `${dep}${away}`), away);
+  assert.ok(!staysInBar(dep, 'http://fx.plugins.meridian.localhost/bar'));
+  assert.ok(onDashboardAt(dep, 'http://meridian.localhost/?x=1', '/'));
+  assert.ok(!onDashboardAt(dep, 'http://fx.plugins.meridian.localhost/', '/'));
 });

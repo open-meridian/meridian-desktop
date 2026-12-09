@@ -6,17 +6,22 @@
 // - under it, the deployment view, in that deployment's partition, with no preload, no Node, no IPC and no
 //   <webview>, showing a page top-level: a plugin's full page on its own host, entered through
 //   `/plugins/{instance}/enter` (the default, requirement 2 as amended 2026-12-08), or a dashboard page: a plugin's
-//   area page (`/plugins/{instance}?level=&tab=`), or for the bar, the plugins home until the dashboard's bar page
-//   ships.
+//   area page (`/plugins/{instance}?level=&tab=`), or for the bar, the dashboard's bar page (`/bar`) in a panel
+//   beneath the strip (requirement 7). A dashboard that has no bar page shows the plugins home there instead.
 // A page never draws the strip, and the two share no DOM and no channel.
 const path = require('node:path');
 const { BaseWindow, WebContentsView, screen, app } = require('electron');
-const { onDeployment, areaInstance, pluginInstance, openedFromBar, fullPagePath } = require('./origins');
-const { snap } = require('./snap');
+const {
+  onDeployment, areaInstance, pluginInstance, openedFromBar, openedFromBarPage, staysInBar, onDashboardAt, fullPagePath, BAR_PAGE,
+} = require('./origins');
+const { snap, centredIn } = require('./snap');
 
 const PRELOAD = path.join(__dirname, '..', 'preload', 'strip.js');
 const STRIP = { bar: 84, plugin: 36, dashboard: 36 };
 const MIN = { minWidth: 320, minHeight: 200 };
+// The bar's panel, the bar page beneath the strip, opens no less than H high (widgets spec requirement 21).
+const PANEL = 640;
+const SIZE = { bar: { width: 420, height: STRIP.bar + PANEL }, plugin: { width: 1100, height: 760 }, dashboard: { width: 1100, height: 760 } };
 
 const STRIP_PREFS = {
   preload: PRELOAD, contextIsolation: true, sandbox: true, nodeIntegration: false, nodeIntegrationInSubFrames: false,
@@ -39,10 +44,19 @@ class Desk {
   ofKind(kind) { return [...this.all].filter((w) => w.kind === kind); }
   bar() { return this.ofKind('bar')[0] || null; }
 
-  open(kind, deployment, target, { bounds, pinned } = {}) {
-    const win = new DeskWindow(this, kind, deployment, target, { bounds, pinned });
+  // A window given no place opens centred on the display of the window it was opened from, or else the bar's.
+  open(kind, deployment, target, { bounds, pinned, near } = {}) {
+    const placed = kind === 'bar' || (bounds && Number.isFinite(bounds.x) && Number.isFinite(bounds.y))
+      ? bounds : this.placeNear(near, bounds || SIZE[kind]);
+    const win = new DeskWindow(this, kind, deployment, target, { bounds: placed, pinned });
     this.all.add(win);
     return win;
+  }
+
+  placeNear(near, size) {
+    const from = [near, this.bar()].find((w) => w && this.all.has(w) && !w.win.isDestroyed());
+    if (!from) return size;
+    return centredIn(size, screen.getDisplayMatching(from.win.getBounds()).workArea);
   }
 
   // What every strip of a deployment shows, for example a certificate to accept or a sign-in to do in the browser.
@@ -58,7 +72,7 @@ const alive = (v) => !!v && !!v.webContents && !v.webContents.isDestroyed();
 class DeskWindow {
   constructor(desk, kind, deployment, target, { bounds, pinned }) {
     this.desk = desk; this.kind = kind; this.deployment = deployment; this.stripHeight = STRIP[kind];
-    const size = bounds || (kind === 'bar' ? { width: 420, height: 640 } : { width: 1100, height: 760 });
+    const size = bounds || SIZE[kind];
     this.win = new BaseWindow({
       ...size, ...MIN, frame: false, show: true, backgroundColor: '#111318',
       title: kind === 'bar' ? 'Meridian Desktop' : 'Meridian Desktop window',
@@ -87,10 +101,12 @@ class DeskWindow {
     const old = this.view;
     this.view = null;
     if (old) { this.win.contentView.removeChildView(old); if (alive(old)) old.webContents.close(); }
+    if (this.deployment?.id !== deployment.id) this.barMissing = false;
     this.deployment = deployment;
     this.view = new WebContentsView({ webPreferences: pagePrefs(this.desk.hooks.partitionFor(deployment)) });
     this.win.contentView.addChildView(this.view);
     this.unfit();
+    this.openPanel();
     this.guard(this.view.webContents);
     this.attempted = new URL(target || '/', deployment.address).href;
     // The level a full page was entered at, which a desktop layout keeps with its path.
@@ -103,11 +119,11 @@ class DeskWindow {
 
   guard(wc) {
     const address = () => this.deployment.address;
-    let started = null; // the URL the current main-frame navigation began at
+    let at = null; // where the current main-frame navigation is now: the URL it began at, or last redirected to
     let signingOut = false; // the page posted the dashboard's sign-out, and its answer is on the way
     wc.on('did-start-navigation', (details) => {
       if (!details.isMainFrame || details.isSameDocument) return;
-      started = details.url;
+      at = details.url;
       const u = new URL(details.url);
       if (u.origin === address() && u.pathname === '/sign-out') signingOut = true;
     });
@@ -118,19 +134,32 @@ class DeskWindow {
       if (new URL(url).pathname === '/sign-out') return; // refused there: still signed in
       setImmediate(() => this.desk.hooks.onSignedOut?.(this.deployment, this));
     });
+    // The bar shows the bar page. A link followed there opens in a window of its own, except the bar page's own
+    // search and pages, and Sign out.
+    const onBarPage = () => this.kind === 'bar' && !this.barMissing && onDashboardAt(address(), wc.getURL(), BAR_PAGE);
     wc.on('will-frame-navigate', (event) => {
       const url = event.url;
       if (url === 'about:blank' || url === 'about:srcdoc') return;
       if (!onDeployment(address(), url)) { event.preventDefault(); this.desk.hooks.openOutside(url); return; }
-      if (event.isMainFrame && this.kind === 'bar' && areaInstance(address(), url)) {
+      if (!event.isMainFrame || this.kind !== 'bar') return;
+      if (onBarPage()) {
+        if (!staysInBar(address(), url)) { event.preventDefault(); this.openFromBarPage(url); }
+      } else if (areaInstance(address(), url)) {
         event.preventDefault();
-        this.desk.hooks.openPlugin(this.deployment, openedFromBar(address(), url));
+        this.desk.hooks.openPlugin(this.deployment, openedFromBar(address(), url), { near: this });
       }
     });
+    wc.on('did-redirect-navigation', (details) => { if (details.isMainFrame) at = details.url; });
     wc.on('will-redirect', (event) => {
+      // Sent to the dashboard's home, after signing in or out: the bar shows the bar page instead.
+      if (event.isMainFrame && this.kind === 'bar' && !this.barMissing && onDashboardAt(address(), event.url, '/')) {
+        event.preventDefault();
+        setImmediate(() => this.show(BAR_PAGE));
+        return;
+      }
       if (onDeployment(address(), event.url)) return;
       event.preventDefault();
-      const from = started && onDeployment(address(), started) ? new URL(started).pathname : '';
+      const from = at && onDeployment(address(), at) ? new URL(at).pathname : '';
       if (event.isMainFrame && from === '/sign-in') {
         // Firm sign-in (OIDC) goes through the person's browser, and the hand-off to the desktop is L2.
         this.desk.setNotice(this.deployment.id, { kind: 'browser-sign-in' });
@@ -140,9 +169,16 @@ class DeskWindow {
     });
     wc.setWindowOpenHandler(({ url }) => {
       if (!onDeployment(address(), url)) this.desk.hooks.openOutside(url);
-      else if (areaInstance(address(), url)) this.desk.hooks.openPlugin(this.deployment, this.kind === 'bar' ? openedFromBar(address(), url) : pathOf(url));
-      else this.desk.hooks.openPage(this.deployment, url);
+      else if (onBarPage()) this.openFromBarPage(url);
+      else if (areaInstance(address(), url)) this.desk.hooks.openPlugin(this.deployment, this.kind === 'bar' ? openedFromBar(address(), url) : pathOf(url), { near: this });
+      else this.desk.hooks.openPage(this.deployment, url, { near: this });
       return { action: 'deny' };
+    });
+    // INTERIM(v32): a dashboard with no bar page answers /bar with 404 and the bar shows its plugins home, with openedFromBar's rule for its links. Ends when the desktop reads the bar page's markup.
+    wc.on('did-navigate', (_event, url, code) => {
+      if (this.kind !== 'bar' || code !== 404 || !onDashboardAt(address(), url, BAR_PAGE)) return;
+      this.barMissing = true;
+      setImmediate(() => this.show('/'));
     });
     // A page cannot quit or close its window: Electron ends a view whose page calls window.close(), so the window
     // opens the page again in a new view (requirement 19's Quit is the desktop's own).
@@ -158,6 +194,19 @@ class DeskWindow {
     wc.on('did-navigate', () => this.update());
     wc.on('did-navigate-in-page', () => this.update());
     wc.on('page-title-updated', () => this.update());
+  }
+
+  // A link followed on the bar page, opened as it is in a window of its own (origins.js, openedFromBarPage).
+  openFromBarPage(url) {
+    const to = openedFromBarPage(this.deployment.address, url);
+    if (to?.kind === 'plugin') this.desk.hooks.openPlugin(this.deployment, to.path, { near: this });
+    else this.desk.hooks.openPage(this.deployment, to ? to.path : url, { near: this });
+  }
+
+  // Show a path of the deployment's dashboard in the window's view.
+  show(path) {
+    if (!alive(this.view)) return;
+    this.view.webContents.loadURL(new URL(path, this.deployment.address).href).catch(() => {});
   }
 
   // Load again what the window last tried to show: a reload of Chromium's error page would reload the error.
@@ -202,6 +251,20 @@ class DeskWindow {
     this.heightWithView = null;
   }
 
+  // The bar with a deployment's view: the strip over the panel, the bar page, which is no less than PANEL high
+  // whatever height the strip takes, within the display's work area. The window grows and shrinks with the strip by
+  // `grownBy`, so the panel keeps its height.
+  openPanel(grownBy = 0) {
+    if (this.kind !== 'bar' || !this.view || this.win.isMaximized() || this.win.isFullScreen()) return;
+    const area = screen.getDisplayMatching(this.win.getBounds()).workArea;
+    const least = Math.min(this.stripHeight + PANEL, area.height);
+    this.win.setMinimumSize(MIN.minWidth, least);
+    const b = this.win.getBounds();
+    const height = Math.min(Math.max(b.height + grownBy, least), area.height);
+    if (height === b.height) return;
+    this.win.setBounds({ ...b, y: Math.max(area.y, Math.min(b.y, area.y + area.height - height)), height });
+  }
+
   // Where the window is, at the height it has with a view: what a desktop layout keeps, even while the bar is only its strip.
   bounds() {
     const b = this.win.getBounds();
@@ -210,7 +273,9 @@ class DeskWindow {
 
   setStripHeight(px) {
     const base = STRIP[this.kind];
+    const before = this.stripHeight;
     this.stripHeight = Math.max(base, Math.min(Math.round(px), 420));
+    this.openPanel(this.stripHeight - before);
     this.layout();
   }
 
@@ -249,4 +314,4 @@ class DeskWindow {
 
 function pathOf(url) { const u = new URL(url); return `${u.pathname}${u.search}`; }
 
-module.exports = { Desk, STRIP };
+module.exports = { Desk, STRIP, PANEL, BAR_PAGE };

@@ -1,2 +1,3 @@
 # Interims (S4), generated from the INTERIM(vNN) markers by `tools/code_structure.py interims --write`. Roadmap version: v31a.
 # version	place	reason
+v32	src/main/windows.js:177	a dashboard with no bar page answers /bar with 404 and the bar shows its plugins home, with openedFromBar's rule for its links. Ends when the desktop reads the bar page's markup.
