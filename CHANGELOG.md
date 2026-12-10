@@ -4,6 +4,8 @@ All notable changes to Meridian Desktop are recorded here, in the [Keep a Change
 
 ## [Unreleased]
 
+## [0.1.4] - 2026-12-10
+
 ### Changed
 - When a deployment's session ends, its windows close and its sign-in opens once. Other deployments' windows stay open. ([#15](https://github.com/open-meridian/meridian-desktop/pull/15))
 - Opening a desktop layout keeps its windows that are already open, puts them back in place, and closes windows that are not in it. ([#14](https://github.com/open-meridian/meridian-desktop/pull/14))
