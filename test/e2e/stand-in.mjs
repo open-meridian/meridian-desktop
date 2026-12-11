@@ -5,14 +5,18 @@
 // bar page's crates/dashboard-pages/src/web/bar.rs). With `bar: false` it is a dashboard from before the bar page.
 // `others` are more people who may sign in; `endSessions()` ends every session, as twelve hours do, and the plugins'
 // hosts then answer as the plugin host does once its session has ended (meridian-core dashboard-admin plugins.rs,
-// `again`).
+// `again`). `/session` answers a live session's own facts as the dashboard does (meridian-core dashboard-pages web.rs,
+// `session_facts`): the person's marker, the two ends and the clock. `facts(how)` makes it answer as a dashboard
+// that serves no marker ('no marker') or cannot read its sessions' table ('unavailable'), or as it does ('marker').
 import http from 'node:http';
 import https from 'node:https';
 import crypto from 'node:crypto';
 
 export function standIn({ name, instances = ['alpha', 'beta'], person = { name: 'pat', password: 'stand-in-only' }, others = [], oidc = false, tls = null, bar = true }) {
-  const sessions = new Set();
+  const sessions = new Map(); // session key -> the name of the person signed in
   let ended = false; // the plugins' hosts' sessions ended with the dashboard's, until somebody signs in again
+  let factsAs = 'marker';
+  let markersRead = 0; // answers to `/session` that carried a marker
   const cookieName = tls ? '__Host-meridian_session' : 'meridian_session';
   const page = (title, body, extra = {}) => ({ status: 200, headers: { 'content-type': 'text/html; charset=utf-8', ...extra }, body: `<!doctype html><title>${title}</title>${body}` });
   const go = (to, extra = {}) => ({ status: 303, headers: { location: to, ...extra }, body: '' });
@@ -49,6 +53,23 @@ export function standIn({ name, instances = ['alpha', 'beta'], person = { name: 
       if (!signed) return go('/sign-in');
       return page('Connected clients', '<h1>Connected clients</h1><p id="no-clients">No client acts for you.</p>');
     }
+    if (url.pathname === '/session' && req.method === 'GET') {
+      const fetchSite = req.headers['sec-fetch-site'];
+      if (req.headers['sec-fetch-mode'] === 'navigate' || (fetchSite && fetchSite !== 'same-origin' && fetchSite !== 'none')) {
+        return { status: 403, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' }, body: '{"error":"read from this dashboard\'s own pages only"}' };
+      }
+      const held = sessionOf(req);
+      if (!held) return { status: 401, headers: { 'content-type': 'application/json', 'cache-control': 'no-store', 'meridian-session-ended': 'true' }, body: '{"error":"not signed in"}' };
+      if (factsAs === 'unavailable') return { status: 503, headers: { 'content-type': 'application/json', 'cache-control': 'no-store', 'retry-after': '5' }, body: '{"error":"temporarily_unavailable"}' };
+      const now = Date.now();
+      const facts = { idle_ends_at_ms: now + 1_800_000, absolute_ends_at_ms: now + 43_200_000, now_ms: now };
+      // As core's marker: SHA-256 over the deployment's ID, the issuer and the subject, 22 base64url characters.
+      if (factsAs === 'marker') {
+        facts.person_marker = crypto.createHash('sha256').update(`${name}\u001f\u001f${sessions.get(held[1])}`).digest('base64url').slice(0, 22);
+        markersRead += 1;
+      }
+      return { status: 200, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' }, body: JSON.stringify(facts) };
+    }
     if (url.pathname === '/sign-in' && req.method === 'GET') {
       if (oidc) return go('https://identity.example.invalid/authorize?client_id=stand-in');
       return page('Sign in', '<form method="post" action="/sign-in"><input id="name" name="name"><input id="password" name="password" type="password"><button type="submit">Sign in</button></form>');
@@ -58,7 +79,7 @@ export function standIn({ name, instances = ['alpha', 'beta'], person = { name: 
       if (![person, ...others].some((p) => form.get('name') === p.name && form.get('password') === p.password)) return page('Sign in', '<p class="refused">That name and password do not match.</p>');
       ended = false;
       const key = crypto.randomBytes(16).toString('hex');
-      sessions.add(key);
+      sessions.set(key, form.get('name'));
       return go('/', { 'set-cookie': `${cookieName}=${key}; Path=/; Max-Age=43200; HttpOnly; SameSite=Lax${tls ? '; Secure' : ''}` });
     }
     if (url.pathname === '/sign-out' && req.method === 'POST') {
@@ -126,6 +147,8 @@ export function standIn({ name, instances = ['alpha', 'beta'], person = { name: 
     resolve({
       server, port, address: `${tls ? 'https' : 'http'}://${name}.localhost:${port}`, person, others, instances,
       endSessions: () => { sessions.clear(); ended = true; },
+      facts: (how) => { factsAs = how; },
+      markersRead: () => markersRead,
       close: () => new Promise((r) => { server.closeAllConnections(); server.close(r); }),
     });
   }));

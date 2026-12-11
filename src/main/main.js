@@ -8,7 +8,7 @@ const { app, protocol, ipcMain, shell, dialog, globalShortcut } = require('elect
 const { Store } = require('./store');
 const { Desk, BAR_PAGE } = require('./windows');
 const { Layouts } = require('./layouts');
-const { SessionEnd } = require('./session-end');
+const { SessionEnd, SESSION_FACTS } = require('./session-end');
 const { Shortcut } = require('./shortcut');
 const { refusal } = require('../renderer/keys');
 const partitions = require('./partitions');
@@ -90,6 +90,14 @@ async function signedIn(deployment, target) {
   }
 }
 
+// The dashboard's answer to its session's own facts route, read as a page of the deployment reads it: through the
+// deployment's own partition, so with its own session and nothing more. The answer is never drawn or logged.
+async function sessionFacts(deployment) {
+  const ses = partitions.forDeployment(deployment, hardeningHooks());
+  const res = await ses.fetch(new URL(SESSION_FACTS, deployment.address).href, { redirect: 'manual', cache: 'no-store' });
+  return { status: res.status, body: res.status === 200 ? await res.json().catch(() => null) : null };
+}
+
 // The deployment's sign-in, in one small window that closes once the person has signed in, and then `then`.
 function openSignIn(deployment, then) {
   const win = openPage(deployment, '/sign-in', { bounds: { width: 520, height: 640 } });
@@ -98,6 +106,7 @@ function openSignIn(deployment, then) {
 }
 
 function onWindowUpdate(win) {
+  sessionEnd?.shown(win);
   const p = win.currentPath();
   if (win.afterSignIn && p && !p.startsWith('/sign-in')) {
     const then = win.afterSignIn;
@@ -115,6 +124,7 @@ const signingOutOf = (id) => signingOut.has(id) || [...desk.all].some((w) => w.d
 async function onSignedOut(deployment) {
   if (!deployment || signingOut.has(deployment.id)) return;
   signingOut.add(deployment.id);
+  sessionEnd.forget(deployment.id);
   try {
     const theirs = [...desk.all].filter((w) => w.kind !== 'bar' && w.deployment?.id === deployment.id);
     if (theirs.some((w) => !w.win.isDestroyed() && w.currentPath())) {
@@ -194,6 +204,7 @@ const BAR_ACTIONS = {
   removeDeployment: (w, id) => {
     for (const each of [...desk.all]) if (each.kind !== 'bar' && each.deployment?.id === id) each.win.close();
     store.removeDeployment(id);
+    sessionEnd.forget(id);
     const next = store.deployment(store.data.active);
     if (next) w.attach(next, BAR_PAGE); else w.detach();
     return barState();
@@ -258,7 +269,7 @@ app.whenReady().then(() => {
     metSessionEnd: (w) => sessionEnd.met(w, true), onClosed: (w) => { if (w.kind === 'bar') app.quit(); },
   });
   layouts = new Layouts({ store, desk, openWindow, signedIn, openSignIn });
-  sessionEnd = new SessionEnd({ desk, layouts, signedIn, openSignIn, signingOut: signingOutOf });
+  sessionEnd = new SessionEnd({ desk, layouts, signedIn, openSignIn, signingOut: signingOutOf, facts: sessionFacts });
   shortcut = new Shortcut(globalShortcut, bringBarForward);
   shortcut.set(store.data.shortcut);
   if (shortcut.state.refused) log(refusal(shortcut.state.accelerator, process.platform));

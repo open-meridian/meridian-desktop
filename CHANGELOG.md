@@ -4,6 +4,9 @@ All notable changes to Meridian Desktop are recorded here, in the [Keep a Change
 
 ## [Unreleased]
 
+### Changed
+- After a session ends, signing in again as the same person reopens the windows that closed, where the deployment's dashboard says who is signed in; otherwise none reopen. ([#17](https://github.com/open-meridian/meridian-desktop/pull/17))
+
 ## [0.1.4] - 2026-12-10
 
 ### Changed

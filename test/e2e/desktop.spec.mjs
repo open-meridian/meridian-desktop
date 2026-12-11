@@ -687,13 +687,10 @@ async function signInOnly(endingId) {
   }, 30_000).catch(async (late) => { throw new Error(`${late.message}: ${JSON.stringify(await ofEnding(endingId))}`); });
   return page(app, (u) => new URL(u).origin === ending.address && new URL(u).pathname === '/sign-in', 'Ending\'s sign-in');
 }
-// Who the desktop takes to be signed in on a deployment: core marks no subject yet, so the run says who, from `person`.
-const sayPerson = (person) => app.evaluate((_e, p) => {
-  globalThis.person = p;
-  const s = globalThis.desktop.sessionEnd;
-  if (s) s.personOf = () => globalThis.person ?? null;
-}, person);
 const held = () => app.evaluate(() => globalThis.desktop.sessionEnd?.held.size ?? null);
+// The desktop has read who is signed in on Ending from its `/session` while the session is live, and holds it.
+const learned = (endingId) => until('the desktop to read and hold the marker of whoever is signed in on Ending', async () => ending.markersRead() > 0
+  && app.evaluate((_e, id) => globalThis.desktop.sessionEnd.markers?.has(id) ?? false, endingId));
 const settled = () => new Promise((r) => setTimeout(r, 1500));
 
 test('a session that ends closes its deployment\'s windows and shows its sign-in once; another deployment\'s windows stay', async () => {
@@ -749,7 +746,7 @@ test('after the same person signs in again, the windows open again where they we
   try {
     const kept = await openOn(other, '/delegations');
     const open = await threeOnEnding();
-    await sayPerson(ending.person.name);
+    await learned(endingId);
     ending.endSessions();
     await touchEnding();
     await signIn(await signInOnly(endingId), ending.person);
@@ -776,31 +773,36 @@ test('a sign-in by somebody else, one cancelled, or one where the desktop cannot
     expect(await ofEnding(endingId)).toEqual([]);
   };
   try {
-    // Who signed in can't be told (core marks no subject yet): the same person signs in, and nothing opens again.
-    await threeOnEnding();
-    ending.endSessions();
-    await touchEnding();
-    await signIn(await signInOnly(endingId), ending.person);
-    await until('the sign-in window closed', async () => (await ofEnding(endingId)).length === 0);
-    await settled();
-    expect(await ofEnding(endingId)).toEqual([]);
-    expect(await held()).toBe(0);
+    // Who signed in again can't be told: the same person signs in, and nothing opens again. Once the dashboard
+    // can't read its sessions' table after the sign-in, once it serves no marker at all.
+    for (const how of ['unavailable', 'no marker']) {
+      if (how === 'no marker') ending.facts(how);
+      await threeOnEnding();
+      if (how === 'unavailable') await learned(endingId);
+      ending.endSessions();
+      await touchEnding();
+      const signInPage = await signInOnly(endingId);
+      ending.facts(how);
+      await signIn(signInPage, ending.person);
+      await until('the sign-in window closed', async () => (await ofEnding(endingId)).length === 0);
+      await settled();
+      expect(await ofEnding(endingId)).toEqual([]);
+      expect(await held()).toBe(0);
+      ending.facts('marker');
+    }
 
     // Somebody else signs in: nothing opens again, and the windows are forgotten, so the first person's next sign-in
     // opens nothing either.
-    await sayPerson(ending.person.name);
     await threeOnEnding();
+    await learned(endingId);
     ending.endSessions();
     await touchEnding();
-    const asked = await signInOnly(endingId);
-    await sayPerson(SAM.name);
-    await signIn(asked, SAM);
+    await signIn(await signInOnly(endingId), SAM);
     await until('the sign-in window closed', async () => (await ofEnding(endingId)).length === 0);
     await settled();
     expect(await ofEnding(endingId)).toEqual([]);
     expect(await held()).toBe(0);
     ending.endSessions();
-    await sayPerson(ending.person.name);
     await inTheBar(ending.person);
 
     // The sign-in closed without signing in: nothing opens again, then or at the next sign-in.

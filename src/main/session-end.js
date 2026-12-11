@@ -1,8 +1,9 @@
 'use strict';
 // A deployment's session ending, twelve hours after sign-in, after its idle time, or ended by an administrator: the
 // desktop closes that deployment's windows and shows its sign-in, once, instead of leaving pages on charts that have
-// stopped. The windows are reopened after the next sign-in only when the desktop can tell it is the same person, and
-// today it cannot, so none is. The bar stays, and so does every other deployment's window. Signing out is
+// stopped. The windows are reopened after the next sign-in only when it is the same person: the marker the
+// session's own facts route gave while the session was live is the one it gives after the sign-in. Somebody else, or
+// a read that fails, reopens none. The bar stays, and so does every other deployment's window. Signing out is
 // requirement 19's (main.js, onSignedOut), and a sign-out on the way is never taken for a session's end.
 //
 // How a window meets the end of its session:
@@ -14,19 +15,64 @@
 // Many windows meeting it at once close once and show one sign-in.
 const { onDashboardAt, pluginInstance, enterInstance, areaInstance, BAR_PAGE } = require('./origins');
 
+// Where the dashboard answers a live session's own facts: the person's marker, the session's two ends and its clock
+// (meridian-core, session.rs SESSION_PATH). A read that is not the person's use: it touches nothing.
+const SESSION_FACTS = '/session';
+// A session's own marker as the dashboard gives it: 22 base64url characters (meridian-core, session.rs MARKER_CHARS).
+const MARKER = /^[A-Za-z0-9_-]{22}$/;
+
 class SessionEnd {
   // signedIn(deployment, path) -> whether the person is signed in; openSignIn(deployment, then) -> the sign-in window;
-  // signingOut(id) -> whether a sign-out of the deployment is on its way.
-  constructor({ desk, layouts, signedIn, openSignIn, signingOut }) {
-    Object.assign(this, { desk, layouts, signedIn, openSignIn, signingOut });
+  // signingOut(id) -> whether a sign-out of the deployment is on its way; facts(deployment) -> the dashboard's answer
+  // to its session's own facts route, read through the deployment's own session, as { status, body }.
+  constructor({ desk, layouts, signedIn, openSignIn, signingOut, facts }) {
+    Object.assign(this, { desk, layouts, signedIn, openSignIn, signingOut, facts });
     this.asking = new Set(); // deployment ids whose dashboard is being asked whether the person is signed in
     this.held = new Map(); // deployment id -> { windows, person }: the windows its session's end closed, until sign-in
+    this.markers = new Map(); // deployment id -> the marker of whoever is signed in, read while the session was live
+    this.reading = new Map(); // deployment id -> the session whose marker is being read
+    this.sessions = new Map(); // deployment id -> a count of its sessions' ends and sign-outs, so a late read is dropped
   }
 
-  // Who is signed in on the deployment, as core marks the person for the desktop, learned while the session was live:
-  // equal for the same login, and never a name. Null while the desktop can't tell, which is always for now: core marks no subject yet, and the
-  // dashboard's display name is not a login. Known gap: nothing reopens after a session's end until core marks one.
-  personOf() { return null; }
+  // Who is signed in on the deployment now: the session's own marker, from the dashboard's session facts route. Equal
+  // for the same login, different for anyone else, and never a name. Null when the route gives none: no live session,
+  // a refused or unavailable read, a dashboard that serves no marker, or no answer at all.
+  async personOf(deployment) {
+    try {
+      const { status, body } = await this.facts(deployment);
+      const marker = status === 200 ? body?.person_marker : null;
+      return typeof marker === 'string' && MARKER.test(marker) ? marker : null;
+    } catch {
+      return null;
+    }
+  }
+
+  // A window of the deployment showed a page. Its sign-in, in any window, the bar's included: the session there is
+  // not the one whose marker is held, so it is forgotten. Any other page: the session is live, and its marker is read
+  // once.
+  shown(win) {
+    const deployment = win?.deployment;
+    if (!deployment || win.ended) return;
+    const path = win.currentPath();
+    if (!path) return;
+    const id = deployment.id;
+    if (/^\/sign-in(\?|$)/.test(path)) { this.forget(id); return; }
+    if (win.afterSignIn) return;
+    if (this.markers.has(id) || this.reading.has(id)) return;
+    const session = this.sessions.get(id) || 0;
+    this.reading.set(id, session);
+    this.personOf(deployment).then((marker) => {
+      if (this.reading.get(id) === session) this.reading.delete(id);
+      if (marker && (this.sessions.get(id) || 0) === session) this.markers.set(id, marker);
+    });
+  }
+
+  // The deployment's session ended or was signed out of: its marker is the past person's, and a read on its way is dropped.
+  forget(id) {
+    this.markers.delete(id);
+    this.reading.delete(id);
+    this.sessions.set(id, (this.sessions.get(id) || 0) + 1);
+  }
 
   // A window of the deployment met the end of its session: `sure`, or to be asked of the dashboard first.
   met(win, sure) {
@@ -70,8 +116,9 @@ class SessionEnd {
     // to open again after sign-in. A later window meeting the same end while sign-in is shown changes neither.
     if (!asked) {
       const last = this.layouts.keepLast();
-      this.held.set(id, { windows: (last?.windows || []).filter((w) => w.deployment === id), person: this.personOf(deployment) });
+      this.held.set(id, { windows: (last?.windows || []).filter((w) => w.deployment === id), person: this.markers.get(id) ?? null });
     }
+    this.forget(id);
     for (const w of theirs) { w.ended = true; w.win.close(); }
     if (asked) return;
     const signIn = this.openSignIn(deployment, () => this.signedInAgain(deployment));
@@ -79,16 +126,19 @@ class SessionEnd {
     signIn.win.once('closed', () => { if (signIn.afterSignIn) this.held.delete(id); });
   }
 
-  // Signed in again: the windows open again, once, as opening a desktop layout opens them, if the person is the one
-  // whose session ended. Anyone else, or a person the desktop can't tell, gets none, and the windows are forgotten.
-  signedInAgain(deployment) {
-    const held = this.held.get(deployment.id);
-    this.held.delete(deployment.id);
+  // Signed in again: the windows open again, once, as opening a desktop layout opens them, if the marker read now is
+  // the one read before the session ended. Anyone else, or a read that fails, gets none, and the windows are forgotten.
+  async signedInAgain(deployment) {
+    const id = deployment.id;
+    const held = this.held.get(id);
+    this.held.delete(id);
     if (!held) return;
-    const now = this.personOf(deployment);
+    const session = this.sessions.get(id) || 0;
+    const now = await this.personOf(deployment);
+    if (now && (this.sessions.get(id) || 0) === session) this.markers.set(id, now);
     if (held.person == null || now == null || now !== held.person) return;
-    this.layouts.reopen(held.windows).catch(() => {});
+    await this.layouts.reopen(held.windows).catch(() => {});
   }
 }
 
-module.exports = { SessionEnd };
+module.exports = { SessionEnd, SESSION_FACTS };
