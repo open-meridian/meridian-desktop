@@ -4,6 +4,9 @@ All notable changes to Meridian Desktop are recorded here, in the [Keep a Change
 
 ## [Unreleased]
 
+### Changed
+- After a session ends, signing in again as the same person reopens the windows that closed. Anyone else gets none.
+
 ## [0.1.4] - 2026-12-10
 
 ### Changed
